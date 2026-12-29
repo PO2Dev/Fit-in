@@ -1,0 +1,1836 @@
+<!DOCTYPE html>
+<!--
+  Fit-in: a cartoon sailing game for the family.
+  Everything is in this one file. It loads nothing from outside and sends nothing anywhere.
+  To play: double-click the file, or open it from its web address. It is the same file in both
+  places: section A2 of the script looks at the address and at the screen, and adapts.
+
+  How the file is arranged:
+    1. Styles          - how the words, buttons and cards look
+    2. Page parts      - the start, whose-turn, stuck, win, pause and stop cards and the bar at the top
+    3. The script      - A settings, A2 where and on what we are playing, B the map, C the game rules, D drawing,
+                         E screens, keys and touch, F the frame loop, G a read-only window for tests
+-->
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<!-- This line forbids the page from fetching anything from other places on the internet.
+     The only addition for the web version is "img-src 'self'": it lets iPhones, iPads and Macs
+     fetch the Home Screen icon that lies beside this page. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: 'self'">
+<!-- "cover" lets the sea reach behind the camera cut-out; everything important keeps clear of it -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Asks search engines not to list this page -->
+<meta name="robots" content="noindex, nofollow">
+<title>Fit-in</title>
+<!-- Opened from the Home Screen, the game looks like an app, without the browser's bars -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Fit-in">
+<script>
+  // Only on the web: point to the icon beside this page, and name the preview clearly.
+  // The file on the laptop has no icon and asks for nothing.
+  if (location.protocol !== "file:") {
+    for (const rel of ["apple-touch-icon", "icon"]) {
+      const link = document.createElement("link");
+      link.rel = rel; link.href = "icon.png";
+      document.head.append(link);
+    }
+    if (location.pathname.includes("/preview/")) {
+      document.title = "Fit-in PREVIEW";
+      document.querySelector('meta[name="apple-mobile-web-app-title"]').content = "Fit-in PREVIEW";
+      document.documentElement.classList.add("preview");
+    }
+  }
+</script>
+<style>
+  /* One size rules them all: every measurement below uses "rem", and one rem grows
+     and shrinks with the window, so the cards always fit without scrolling. */
+  html { font-size: clamp(11px, min(2.75vh, 1.55vw), 25px); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2aa9dc; }
+  body {
+    font-family: "Segoe UI", "Trebuchet MS", Verdana, sans-serif;
+    color: #12304a; user-select: none; -webkit-user-select: none;
+  }
+  [hidden] { display: none !important; }
+  #world { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+  /* ---- The bar at the top while sailing ---- */
+  #hud {
+    position: fixed; top: .6rem; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 1.1rem; white-space: nowrap;
+    background: rgba(255,255,255,.93); border: .18rem solid #12304a; border-radius: 1.1rem;
+    padding: .4rem 1.1rem; font-weight: 800; pointer-events: none;
+  }
+  #hud-who { font-size: 1.2rem; line-height: 1.15; }
+  #hud-who > * { display: block; }
+  #hud-try { font-size: 1.05rem; font-weight: 700; }
+  #hud-percent { font-size: 1.65rem; min-width: 3.6rem; text-align: right; }
+  #hud-time { font-size: 1.65rem; min-width: 3.6rem; font-variant-numeric: tabular-nums; }
+  #hud-speed { font-size: 1.05rem; background: #12304a; color: #fff; border-radius: .6rem; padding: .25rem .7rem; }
+  #bar-wrap { width: 32rem; max-width: 38vw; }
+  #bar { position: relative; height: .95rem; background: #cfe6f1; border: .14rem solid #12304a; border-radius: .6rem; }
+  #bar-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #ff8a1f; border-radius: .4rem 0 0 .4rem; }
+  .tick { position: absolute; top: -.14rem; bottom: -.14rem; width: .16rem; background: #12304a; }
+  #bar-boat { position: absolute; top: -.62rem; width: 1.5rem; height: 1.5rem; margin-left: -.75rem; }
+  #bar-names { position: relative; height: 1.15rem; font-size: .85rem; font-weight: 700; margin-top: .15rem; }
+  #bar-names span { position: absolute; transform: translateX(-50%); }
+
+  /* ---- Big place names and the first steering hint ---- */
+  #place-banner {
+    position: fixed; top: 15%; left: 50%; transform: translateX(-50%); opacity: 0; pointer-events: none;
+    font-size: 4rem; font-weight: 900; color: #fff; letter-spacing: .04em; white-space: nowrap;
+    text-shadow: 0 .2rem 0 #12304a, .16rem 0 0 #12304a, -.16rem 0 0 #12304a, 0 -.16rem 0 #12304a, 0 .5rem 1rem rgba(0,0,0,.25);
+  }
+  #wind-arrow {
+    position: fixed; top: 5.2rem; left: 50%; transform: translateX(-50%); pointer-events: none; white-space: nowrap;
+    display: flex; align-items: center; gap: .9rem; padding: .3rem 1.2rem; border-radius: 1.1rem;
+    background: #fff; border: .22rem solid #12304a; font-size: 1.7rem; font-weight: 900;
+  }
+  #wind-arrow svg { width: 7rem; height: 3.1rem; }
+  #wind-arrow[data-dir="left"] svg { transform: scaleX(-1); }
+  #wind-arrow[data-dir="left"] { flex-direction: row-reverse; }
+  #hint {
+    position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); pointer-events: none; white-space: nowrap;
+    background: rgba(255,255,255,.93); border: .18rem solid #12304a; border-radius: 1rem; padding: .45rem 1.1rem;
+    font-size: 1.25rem; font-weight: 700;
+  }
+
+  #corner { position: fixed; right: .8rem; bottom: .8rem; z-index: 5; display: flex; flex-direction: column; gap: .5rem; }
+  #corner button { display: flex; align-items: center; gap: .5rem; font-size: 1.1rem; font-weight: 700; padding: .35rem .8rem; border-radius: .8rem; }
+  #corner button:hover { background: #e9f6fd; }
+  #corner svg { width: 1.9rem; height: 1.5rem; }
+  #btn-mute[aria-pressed="true"] .on, #btn-mute[aria-pressed="false"] .off { display: none; }
+
+  /* ---- The cards ---- */
+  .screen { position: fixed; inset: 0; display: flex; justify-content: center; align-items: center; }
+  /* Stuck and win cards sit high, so you can still see your ship below them. */
+  .screen.high { align-items: flex-start; padding-top: 1.4rem; }
+  .card {
+    background: #fffdf6; border: .25rem solid #12304a; border-radius: 1.8rem; box-shadow: 0 .55rem 0 rgba(18,48,74,.35);
+    padding: 1.3rem 2.2rem 1.5rem; text-align: center; max-width: 94vw;
+  }
+  h1 { font-size: 4.6rem; line-height: 1; margin: 0; color: #ff6b2c; letter-spacing: -.02em; text-shadow: .2rem .2rem 0 #12304a; }
+  h2 { font-size: 2.7rem; line-height: 1.1; margin: 0 0 .3rem; }
+  p { margin: .5rem 0; font-size: 1.4rem; line-height: 1.35; }
+  .big { font-size: 1.9rem; font-weight: 800; }
+  .columns { display: flex; gap: 2.4rem; align-items: stretch; text-align: left; margin-top: .8rem; }
+  .columns > div { display: flex; flex-direction: column; justify-content: center; }
+  .columns > .form { width: 29rem; }
+  .rule { display: flex; align-items: center; gap: .9rem; margin: .45rem 0; font-size: 1.35rem; font-weight: 600; line-height: 1.25; }
+  .rule svg { flex: none; width: 6.4rem; height: 3.2rem; }
+  .label { font-size: 1.2rem; font-weight: 700; margin: 0 0 .4rem; }
+
+  button { font: inherit; color: #12304a; cursor: pointer; border: .2rem solid #12304a; border-radius: 1rem; background: #fff; }
+  button:focus-visible { outline: .25rem solid #7a3cff; outline-offset: .15rem; }
+  .speeds { display: flex; gap: .8rem; justify-content: center; }
+  .speeds button { flex: 1; min-width: 9.5rem; padding: .5rem 1rem; font-size: 1.45rem; font-weight: 800; line-height: 1.15; }
+  .speeds small { display: block; font-size: .95rem; font-weight: 600; }
+  .speeds button:hover { background: #e9f6fd; }
+  .names { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem .7rem; }
+  .names label { display: flex; align-items: center; gap: .45rem; font-size: 1.25rem; font-weight: 800; }
+  input { font: inherit; font-size: 1.3rem; font-weight: 700; color: #12304a; width: 100%; min-width: 0; padding: .35rem .6rem; border: .18rem solid #12304a; border-radius: .7rem; background: #fff; user-select: text; -webkit-user-select: text; }
+  input:focus { outline: .22rem solid #ff8a1f; }
+  input::placeholder { color: #6d8394; font-weight: 500; }
+  .warn { font-size: 1.15rem; font-weight: 700; margin: .5rem 0 0; color: #b3190f; }
+  /* The chosen speed is filled in AND has a tick, so it does not depend on colour alone. */
+  .speeds button[aria-pressed="true"] { background: #bfe8fb; box-shadow: inset 0 0 0 .18rem #12304a; }
+  .speeds button[aria-pressed="true"] b::before { content: "\2713\00a0"; }
+  .go {
+    display: block; width: 100%; margin-top: 1rem; padding: .6rem 1.4rem; font-size: 2.1rem; font-weight: 900;
+    background: #ffd23c; box-shadow: 0 .35rem 0 #12304a;
+  }
+  .go:hover { background: #ffdf6e; }
+  .go:active { transform: translateY(.2rem); box-shadow: 0 .15rem 0 #12304a; }
+  .go kbd { font-size: 1.15rem; vertical-align: middle; margin-left: .5rem; }
+  kbd { font: inherit; font-weight: 800; border: .13rem solid #12304a; border-bottom-width: .28rem; border-radius: .45rem; background: #fff; padding: .02rem .5rem; }
+  #stuck-how-far, #win-time { font-size: 3.4rem; font-weight: 900; line-height: 1.1; }
+  /* ---- The scoreboard ---- */
+  .board { width: 46rem; }
+  #board-rows { list-style: none; margin: .7rem 0; padding: 0; text-align: left; }
+  #board-rows li {
+    display: grid; grid-template-columns: 2.6rem 1fr auto 5.2rem; align-items: center; gap: .8rem;
+    font-size: 1.6rem; font-weight: 800; padding: .32rem .9rem; margin: .35rem 0; border: .16rem solid #c9d6de; border-radius: .9rem; background: #fff;
+  }
+  /* The player who has just played gets a thick frame and an arrow, not only a colour. */
+  #board-rows li.now { border: .26rem solid #12304a; background: #fff2c4; }
+  #board-rows li.now .name::after { content: " \25C0"; font-size: 1.1rem; }
+  #board-rows .none { font-weight: 500; font-size: 1.25rem; }
+  #board-rows .pace { font-size: 1.05rem; text-align: center; border: .13rem solid #12304a; border-radius: .6rem; padding: .1rem 0; }
+  #board-rows .pace:empty { visibility: hidden; }
+  .small-row { display: flex; gap: .8rem; margin-top: 1rem; justify-content: center; }
+  .plain { font-size: 1.2rem; font-weight: 700; padding: .4rem 1.1rem; }
+  .plain:hover { background: #e9f6fd; }
+  #clear-ask { background: rgba(18,48,74,.45); }
+
+  #pause-screen, #stop-screen, #turn-phone { background: rgba(18,48,74,.35); }
+  /* The three choices on the stop card: a big word or two, and a short line saying what happens */
+  #stop-screen .card { width: 38rem; }
+  #stop-screen button { display: block; width: 100%; margin-top: .9rem; padding: .5rem 1rem; font-size: 1.7rem; font-weight: 900; line-height: 1.2; }
+  #stop-screen button small { display: block; font-size: 1.15rem; font-weight: 600; }
+  #stop-screen .choice:hover { background: #e9f6fd; }
+  #turn-name { font-size: 3.6rem; }
+  #turn-phone svg { width: 9rem; height: 6.5rem; display: block; margin: .4rem auto 0; }
+  /* The word PREVIEW, on the preview address only */
+  #preview-mark {
+    position: fixed; left: .8rem; bottom: .8rem; z-index: 6; pointer-events: none;
+    background: #7a3cff; color: #fff; border: .18rem solid #12304a; border-radius: .7rem;
+    padding: .15rem .8rem; font-size: 1.1rem; font-weight: 900; letter-spacing: .08em;
+  }
+
+  /* ---- Tall screens: an upright phone or tablet ---- */
+  @media (orientation: portrait) {
+    html { font-size: clamp(11px, min(4.1vw, 2.3vh), 21px); }
+    #hud { left: .5rem; right: .5rem; transform: none; flex-wrap: wrap; justify-content: space-between; gap: .1rem .7rem; padding: .3rem .8rem; }
+    #hud-who { flex: 1; min-width: 0; }
+    #hud-name { overflow: hidden; text-overflow: ellipsis; }
+    #hud-time, #hud-percent { font-size: 1.5rem; min-width: 3.1rem; }
+    #bar-wrap { order: 9; width: 100%; max-width: none; margin-top: .45rem; }
+    #bar-names { font-size: max(12px, .92rem); height: 1.2rem; }
+    #place-banner { font-size: 2.5rem; }
+    #hint { white-space: normal; width: max-content; max-width: calc(100vw - 1rem); text-align: center; }
+    .card { padding: 1rem 1.1rem 1.2rem; max-width: calc(100vw - 1rem); }
+    #ready-screen .card { min-width: min(36rem, calc(100vw - 1rem)) !important; }
+    .columns { flex-direction: column; gap: .5rem; }
+    .columns > .form { width: 100%; }
+    #btn-scores { margin-top: .4rem !important; }
+    #stop-screen .card { width: 31rem; }
+    .board { width: 38rem; }
+  }
+  /* An upright tablet */
+  @media (orientation: portrait) and (min-width: 601px) { html { font-size: clamp(11px, min(2.6vw, 1.7vh), 24px); } }
+  /* An upright phone */
+  @media (orientation: portrait) and (max-width: 600px) {
+    .card { width: calc(100vw - 1rem); }
+    h1 { font-size: 3.4rem; }
+    h2 { font-size: 2rem; }
+    .big { font-size: 1.35rem; }
+    p { font-size: 1.2rem; }
+    #turn-name { font-size: 2.3rem; }
+    #stuck-how-far, #win-time { font-size: 2.6rem; }
+    /* The start card is the tallest. "See the scoreboard" goes: the Scores button does the same. */
+    #start-screen .big { font-size: 1.12rem; margin: .3rem 0 0; }
+    #start-screen .label { margin: .2rem 0 .3rem !important; }
+    #start-screen .go { margin-top: .8rem; }
+    #btn-scores { display: none; }
+    .rule { font-size: 1.1rem; margin: .2rem 0; }
+    .rule svg { width: 5rem; height: 2.5rem; }
+    .speeds button { min-width: 0; }
+    .go { font-size: 1.8rem; }
+    #place-banner { font-size: 2.2rem; }
+    #wind-arrow { font-size: 1.15rem; gap: .5rem; padding: .25rem .7rem; }
+    #wind-arrow svg { width: 4.4rem; height: 2rem; }
+    #hint { font-size: 1.15rem; }
+    #board-rows li { grid-template-columns: 1.7rem minmax(0, 1fr) auto 3.7rem; gap: .4rem; font-size: 1.25rem; padding: .32rem .5rem; }
+    #board-rows .name { overflow-wrap: anywhere; font-size: 1.15rem; }
+    #board-rows li.now .name::after { content: "\00a0\25C0"; font-size: .75rem; }
+    .plain { font-size: 1.08rem; padding: .4rem .5rem; }
+    #board-rows .none { font-size: 1.05rem; grid-column: span 2; }
+    #board-rows .pace { font-size: 1rem; }
+    #board-rows .pace:empty { display: none; }
+    #stop-screen button { font-size: 1.45rem; margin-top: .6rem; }
+    #stop-screen button small { font-size: 1.05rem; }
+    #clear-ask .plain { font-size: 1.1rem !important; }
+  }
+
+  /* ---- Touch screens (iPhone and iPad) ----
+     The buttons move to the top, because the thumbs steer lower down. The script measures the
+     sailing bar and the row of buttons (--hud-end, --row-end), so nothing ever lies under them.
+     The "env" amounts are the strips taken by the camera cut-out and the bar at the bottom. */
+  .touch-only, html.touch .keys-only, html.touch .go kbd { display: none; }
+  html.touch .touch-only { display: inline; }
+  html.touch svg.touch-only { display: block; }
+  html.touch {
+    --top: env(safe-area-inset-top, 0px); --bottom: env(safe-area-inset-bottom, 0px);
+    --left: env(safe-area-inset-left, 0px); --right: env(safe-area-inset-right, 0px); --mark: 0rem;
+    overscroll-behavior: none; -webkit-text-size-adjust: 100%;
+  }
+  /* Holding, double-tapping or pinching never zooms, scrolls, selects or opens a menu */
+  html.touch, html.touch * { touch-action: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  html.touch input { font-size: max(16px, 1.3rem); }         /* smaller letters would make an iPhone zoom in */
+  html.touch.preview { --mark: 1.7rem; }
+  html.touch #preview-mark { left: 50%; transform: translateX(-50%); bottom: calc(var(--bottom) + .15rem); padding: 0 .8rem; font-size: 1rem; line-height: 1.2rem; }
+  html.touch #hud { top: calc(var(--top) + .4rem); }
+  html.touch #corner {
+    top: calc(max(var(--hud-end, 0px), var(--top)) + .4rem); bottom: auto; right: calc(var(--right) + .6rem);
+    flex-direction: row;
+  }
+  html.touch #corner button { min-height: 46px; padding: .4rem .9rem; background: #fff; }
+  html.touch #place-banner, html.touch #wind-arrow { top: calc(var(--row-end, 0px) + .5rem); }
+  html.touch #hint { bottom: calc(var(--bottom) + var(--mark) + .5rem); }
+  html.touch .screen {
+    padding: calc(var(--row-end, 0px) + .5rem) calc(var(--right) + .5rem) calc(var(--bottom) + var(--mark) + .6rem) calc(var(--left) + .5rem);
+  }
+  html.touch .plain, html.touch .speeds button { min-height: 44px; }
+  html.touch #bar-names span:first-child { display: none; }          /* no room for "Ocean" beside "Red Sea" */
+  html.touch #bar-names span:last-child { left: auto !important; right: 0; transform: none; }
+  html.touch #pause-screen { cursor: pointer; }
+  /* A message about the names needs room: the line under the title steps aside for it */
+  html.touch #start-screen .card:has(#names-error:not([hidden])) > .big { display: none; }
+  @media (orientation: portrait) and (max-width: 600px) {
+    html.touch input { font-size: max(16px, 1.05rem); padding: .35rem .4rem; }
+    html.touch #corner { left: .5rem; right: .5rem; gap: .4rem; justify-content: center; }
+    html.touch #corner button { flex: 1 1 0; min-width: 0; max-width: 11rem; flex-direction: column; justify-content: center; gap: .1rem; padding: .25rem 0; font-size: 1rem; line-height: 1.15; }
+  }
+  /* A phone held sideways: only "turn your phone", the stop card and the scoreboard show here.
+     The buttons stand in a column on the right, to leave the little height there is to the cards. */
+  html.touch.flat-phone { font-size: 12px; }
+  html.touch.flat-phone #corner { flex-direction: column; top: .6rem; }
+  html.touch.flat-phone .screen { padding: .4rem calc(var(--right) + 10.5rem) calc(var(--mark) + .4rem) calc(var(--left) + .6rem); }
+  html.touch.flat-phone .card { padding: .5rem 1.6rem .7rem; }
+  html.touch.flat-phone h2 { font-size: 1.9rem; margin: 0; }
+  html.touch.flat-phone .big { font-size: 1.5rem; margin: .15rem 0; }
+  html.touch.flat-phone .go { min-height: 44px; margin-top: .3rem; padding: .2rem 1rem; font-size: 1.7rem; }
+  html.touch.flat-phone #stop-screen button { margin-top: .55rem; padding: .3rem 1rem; font-size: 1.5rem; }
+  html.touch.flat-phone #board-rows { margin: .2rem 0; }
+  html.touch.flat-phone #board-rows li { font-size: 1.35rem; margin: .2rem 0; padding: .05rem .9rem; }
+  html.touch.flat-phone .small-row { margin-top: .5rem; }
+  html.touch.flat-phone .plain { padding: .1rem 1.1rem; }
+</style>
+</head>
+<body>
+
+<!-- The picture of the sea, the canal and the ship is drawn here. -->
+<canvas id="world"></canvas>
+
+<!-- The bar at the top while sailing -->
+<div id="hud" hidden>
+  <span id="hud-who"><b id="hud-name"></b><small id="hud-try"></small></span>
+  <span id="hud-time">0:00</span>
+  <div id="bar-wrap">
+    <div id="bar">
+      <div id="bar-fill"></div>
+      <svg id="bar-boat" viewBox="0 0 30 30"><path d="M3 19h24l-4 8H7z" fill="#a2542a" stroke="#12304a" stroke-width="2"/><path d="M15 2v16H4z" fill="#fff" stroke="#12304a" stroke-width="2"/><path d="M17 6v12h8z" fill="#ff6b2c" stroke="#12304a" stroke-width="2"/></svg>
+    </div>
+    <div id="bar-names"></div>
+  </div>
+  <span id="hud-percent">0%</span>
+  <span id="hud-speed">Calm</span>
+</div>
+
+<div id="place-banner" aria-live="polite"></div>
+<!-- The wind: which way it pushes -->
+<div id="wind-arrow" data-dir="right" hidden>
+  <span id="wind-words">WIND</span>
+  <svg viewBox="0 0 140 62" aria-hidden="true"><path d="M4 20h78V4l52 27-52 27V42H4z" fill="#7a3cff" stroke="#12304a" stroke-width="5" stroke-linejoin="round"/></svg>
+</div>
+<div id="hint" hidden>
+  <span id="hint-ocean">Practise here: <span class="keys-only"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> steer &nbsp;&middot;&nbsp; <kbd>Space</kbd> pause</span><span class="touch-only">hold the left or right side to turn, let go to sail straight</span></span>
+  <span id="hint-cargo" hidden>Slow cargo ships ahead: steer around them!</span>
+</div>
+
+<!-- Start -->
+<div id="start-screen" class="screen">
+  <div class="card">
+    <h1>Fit-in</h1>
+    <p class="big">Sail through the canal to the Mediterranean!</p>
+    <div class="columns">
+      <div>
+        <div class="rule">
+          <svg class="keys-only" viewBox="0 0 128 64" aria-hidden="true">
+            <g fill="#fff" stroke="#12304a" stroke-width="4"><rect x="4" y="6" width="54" height="50" rx="10"/><rect x="70" y="6" width="54" height="50" rx="10"/></g>
+            <g fill="#ff6b2c"><path d="M16 31l18-14v9h14v10H34v9z"/><path d="M112 31L94 17v9H80v10h14v9z"/></g>
+          </svg>
+          <!-- the same for touch: a screen in two halves -->
+          <svg class="touch-only" viewBox="0 0 128 64" aria-hidden="true">
+            <rect x="6" y="4" width="116" height="56" rx="9" fill="#bfe8fb" stroke="#12304a" stroke-width="4"/><path d="M64 6v52" stroke="#12304a" stroke-width="3" stroke-dasharray="6 5"/>
+            <g fill="#ff6b2c"><path d="M16 32l18-14v9h16v10H34v9z"/><path d="M112 32L94 18v9H78v10h16v9z"/></g>
+          </svg>
+          <span><span class="keys-only">Turn left and right.</span><span class="touch-only">Hold the left or right side.</span><br>The ship sails by itself.</span>
+        </div>
+        <div class="rule">
+          <!-- a ship bumping into the sand -->
+          <svg viewBox="0 0 128 64" aria-hidden="true">
+            <path d="M0 64V40q30-18 64-2t64-4v30z" fill="#f3cf7e" stroke="#12304a" stroke-width="3"/>
+            <path d="M30 32l48-9-8 17-32 6z" fill="#a2542a" stroke="#12304a" stroke-width="3"/><path d="M52 25L46 3l22 17z" fill="#fff" stroke="#12304a" stroke-width="3"/>
+            <path d="M96 6l5 10 11-4-4 11 10 5-10 5" fill="none" stroke="#d6261c" stroke-width="5" stroke-linecap="round"/>
+          </svg>
+          <span>Touch anything<br>and you are stuck!</span>
+        </div>
+        <button type="button" id="btn-scores" class="plain" style="margin-top:1.1rem">See the scoreboard</button>
+      </div>
+      <div class="form">
+        <p class="label">Who is playing? <span style="font-weight:500">(1 to 4 names)</span></p>
+        <div class="names">
+          <label>1 <input id="name-1" maxlength="12" autocomplete="off" spellcheck="false" placeholder="Name" aria-label="Player 1"></label>
+          <label>2 <input id="name-2" maxlength="12" autocomplete="off" spellcheck="false" placeholder="Name" aria-label="Player 2"></label>
+          <label>3 <input id="name-3" maxlength="12" autocomplete="off" spellcheck="false" placeholder="Name" aria-label="Player 3"></label>
+          <label>4 <input id="name-4" maxlength="12" autocomplete="off" spellcheck="false" placeholder="Name" aria-label="Player 4"></label>
+        </div>
+        <p id="names-error" class="warn" role="alert" hidden></p>
+        <p class="label" style="margin-top:.8rem">Choose your speed</p>
+        <div class="speeds">
+          <button type="button" data-speed="calm"><b>Calm</b><small>slower</small></button>
+          <button type="button" data-speed="brisk"><b>Brisk</b><small>faster</small></button>
+        </div>
+        <button type="button" id="btn-start" class="go">Start</button>
+      </div>
+    </div>
+    <p id="no-save-note" class="warn" hidden>This browser cannot save, so scores will not be kept after you close the game.</p>
+  </div>
+</div>
+
+<!-- Whose turn it is -->
+<div id="ready-screen" class="screen" hidden>
+  <div class="card" style="min-width:36rem">
+    <h2 id="turn-name"></h2>
+    <p class="big"><span id="ready-try"></span>. Your best try counts.</p>
+    <p class="label" style="margin-top:.8rem">Choose your speed</p>
+    <div class="speeds">
+      <button type="button" data-speed="calm"><b>Calm</b><small>slower</small></button>
+      <button type="button" data-speed="brisk"><b>Brisk</b><small>faster</small></button>
+    </div>
+    <button type="button" id="btn-go" class="go">Go! <kbd>Space</kbd></button>
+  </div>
+</div>
+
+<!-- In the bottom right corner (at the top on touch screens): pause (touch screens only),
+     stop (only during a turn), the scoreboard, and sound on or off -->
+<div id="corner">
+<button type="button" id="btn-pause" hidden>
+  <svg viewBox="0 0 40 32" aria-hidden="true"><path id="pause-bars" d="M10 4h7v24h-7zM23 4h7v24h-7z" fill="#17803d" stroke="#12304a" stroke-width="3" stroke-linejoin="round"/><path id="pause-play" d="M11 3l21 13-21 13z" fill="#17803d" stroke="#12304a" stroke-width="3" stroke-linejoin="round"/></svg>
+  <span id="pause-words">Pause</span>
+</button>
+<button type="button" id="btn-stop" hidden>
+  <svg viewBox="0 0 40 32" aria-hidden="true"><path d="M14 3h12l9 8v10l-9 8H14l-9-8V11z" fill="#d6261c" stroke="#12304a" stroke-width="3" stroke-linejoin="round"/><rect x="14.5" y="10.5" width="11" height="11" rx="1.5" fill="#fff"/></svg>
+  <span>Stop</span>
+</button>
+<button type="button" id="btn-scores-any">
+  <svg viewBox="0 0 40 32" aria-hidden="true"><path d="M10 4h20v8q0 9-10 10-10-1-10-10z" fill="#ffd23c" stroke="#12304a" stroke-width="3" stroke-linejoin="round"/><path d="M10 7H4q0 8 7 9M30 7h6q0 8-7 9M20 22v5M12 29h16" fill="none" stroke="#12304a" stroke-width="3" stroke-linecap="round"/></svg>
+  <span>Scores</span>
+</button>
+<button type="button" id="btn-mute" aria-label="Mute the sounds" aria-pressed="false">
+  <svg viewBox="0 0 40 32" aria-hidden="true"><path d="M3 11h7l9-8v26l-9-8H3z" fill="#12304a"/>
+    <path class="on" d="M24 10q5 6 0 12M29 6q9 10 0 20" fill="none" stroke="#12304a" stroke-width="3.5" stroke-linecap="round"/>
+    <path class="off" d="M25 10l11 12M36 10L25 22" fill="none" stroke="#c7261d" stroke-width="4" stroke-linecap="round"/></svg>
+  <span id="mute-words">Sound on</span>
+</button>
+</div>
+
+<!-- Stuck -->
+<div id="stuck-screen" class="screen high" hidden>
+  <div class="card">
+    <h2>You are stuck!</h2>
+    <p id="stuck-what" class="big"></p>
+    <div id="stuck-how-far"></div>
+    <div class="speeds next-speed" style="margin-top:.7rem">
+      <button type="button" data-speed="calm"><b>Calm</b></button>
+      <button type="button" data-speed="brisk"><b>Brisk</b></button>
+    </div>
+    <button type="button" id="btn-again" class="go"><span class="next-label"></span> <kbd>Space</kbd></button>
+  </div>
+</div>
+
+<!-- Win -->
+<div id="win-screen" class="screen high" hidden>
+  <div class="card">
+    <h2>You reached the Mediterranean!</h2>
+    <p class="big">Your time</p>
+    <div id="win-time"></div>
+    <div class="speeds next-speed" style="margin-top:.7rem">
+      <button type="button" data-speed="calm"><b>Calm</b></button>
+      <button type="button" data-speed="brisk"><b>Brisk</b></button>
+    </div>
+    <button type="button" id="btn-win-again" class="go"><span class="next-label"></span> <kbd>Space</kbd></button>
+  </div>
+</div>
+
+<!-- Scoreboard -->
+<div id="board-screen" class="screen" hidden>
+  <div class="card board">
+    <h2>Scoreboard</h2>
+    <ol id="board-rows"></ol>
+    <p id="board-empty" class="big" hidden>No players yet. Type your names first.</p>
+    <p id="board-next" class="big" aria-live="polite"></p>
+    <button type="button" id="btn-next" class="go">Go on <kbd>Space</kbd></button>
+    <button type="button" id="btn-back" class="go">Back <kbd>Space</kbd></button>
+    <div class="small-row">
+      <button type="button" id="btn-players" class="plain">Change players</button>
+      <button type="button" id="btn-clear" class="plain">Clear scores</button>
+    </div>
+  </div>
+</div>
+<div id="clear-ask" class="screen" role="alertdialog" aria-labelledby="clear-title" hidden>
+  <div class="card">
+    <h2 id="clear-title">Clear all scores?</h2>
+    <p>The names stay. The scores cannot be brought back.</p>
+    <div class="small-row">
+      <button type="button" id="btn-clear-no" class="plain" style="font-size:1.6rem">No, keep them</button>
+      <button type="button" id="btn-clear-yes" class="plain" style="font-size:1.6rem">Yes, clear them</button>
+    </div>
+  </div>
+</div>
+
+<!-- Pause -->
+<div id="pause-screen" class="screen" hidden>
+  <div class="card">
+    <h2>Paused</h2>
+    <p class="big"><span class="keys-only">Press <kbd>Space</kbd> to carry on</span><span class="touch-only">Tap anywhere to carry on</span></p>
+    <div class="small-row"><button type="button" id="btn-pause-stop" class="plain">Stop playing</button></div>
+  </div>
+</div>
+
+<!-- An iPhone held sideways -->
+<div id="turn-phone" class="screen" role="alert" hidden>
+  <div class="card">
+    <h2>Please turn your phone upright</h2>
+    <svg viewBox="0 0 144 104" aria-hidden="true">
+      <rect x="4" y="52" width="72" height="42" rx="8" fill="#e9f6fd" stroke="#12304a" stroke-width="4" stroke-dasharray="7 5"/>
+      <rect x="94" y="18" width="44" height="78" rx="8" fill="#bfe8fb" stroke="#12304a" stroke-width="5"/><path d="M104 66h24l-4 10h-16z" fill="#a2542a" stroke="#12304a" stroke-width="2.5"/><path d="M117 38v26h-13z" fill="#fff" stroke="#12304a" stroke-width="2.5"/>
+      <path d="M38 40Q44 12 78 14" fill="none" stroke="#ff6b2c" stroke-width="7" stroke-linecap="round"/><path d="M74 2l17 13-18 11z" fill="#ff6b2c"/>
+    </svg>
+    <p class="big">Then you can sail on.</p>
+  </div>
+</div>
+
+<!-- Shown on the preview address only, so nobody takes it for the live version -->
+<div id="preview-mark" hidden>PREVIEW</div>
+
+<!-- Stop: leave the game at any time in a turn -->
+<div id="stop-screen" class="screen" role="alertdialog" aria-labelledby="stop-title" aria-describedby="stop-result" hidden>
+  <div class="card">
+    <h2 id="stop-title">Stop playing?</h2>
+    <p id="stop-result" class="big"></p>
+    <button type="button" id="btn-stop-keep" class="go">Keep playing <kbd>Space</kbd><small>Go back to where you were</small></button>
+    <button type="button" id="btn-stop-save" class="choice">Save and finish my turn<small>Your best result counts. Then you see the scoreboard.</small></button>
+    <button type="button" id="btn-stop-quit" class="choice">Quit without saving<small>This turn does not count. Back to the start.</small></button>
+  </div>
+</div>
+
+<script>
+"use strict";
+(function () {
+
+/* =====================================================================
+   A. SETTINGS
+   Distances are in "units". A laptop window always shows about 740 units from
+   top to bottom, whatever its size. An upright phone or tablet sees less to the sides
+   and more ahead (TALL). The ship is about 70 units long.
+
+   Directions on the map: x grows to the right (east) and y grows DOWNWARDS,
+   so sailing north makes y smaller (more negative). A heading of 0 is north,
+   plus is towards the right, minus is towards the left, in radians.
+   ===================================================================== */
+const RAD = Math.PI / 180;
+const STEP = 1 / 120;               // the game moves in tiny steps, 120 a second, always the same size
+const VIEW_H = 740, MIN_VIEW_W = 1420;  // a narrow window sees the same width, just smaller, so signposts always fit
+const SHIP_ON_SCREEN = 0.82;        // the ship sits 82% of the way down, to leave room to look ahead
+/* On a tall screen the ship sits higher, clear of the thumbs. The signposts are painted bigger,
+   and that much further from the water, so their words can be read on a small phone. */
+const TALL = { phoneW: 920, tabletW: 1100, shipOnScreen: .72, sign: 1.1 };
+const SPEEDS = {
+  calm:  { name: "Calm",  sail: 150, turn: 130 * RAD },
+  brisk: { name: "Brisk", sail: 195, turn: 160 * RAD }
+};
+const MAX_HEADING = 80 * RAD;       // the ship can never turn round to face backwards
+const OCEAN_LIMIT = 460;            // the open ocean gently holds the ship inside this
+const INPUT_GUARD_MS = 400;         // a key still being hammered must not skip a screen
+const TRIES = 3;                    // tries in each turn
+
+/* =====================================================================
+   A2. WHERE AND ON WHAT WE ARE PLAYING
+   ===================================================================== */
+const root = document.documentElement;
+/* The address decides: the file on the laptop, the preview, or the live version. Each keeps its
+   own names and scores. The laptop file keeps the storage names it has always had. */
+const onWeb = location.protocol !== "file:", inPreview = onWeb && location.pathname.includes("/preview/");
+const STORE = !onWeb ? "fit-in-" : inPreview ? "fit-in-preview-" : "fit-in-live-";
+
+/* A touch device is one that is mainly used with a finger. A laptop with a mouse or touchpad is
+   not one, even if its screen can be touched, so nothing changes there. */
+const fingerFirst = matchMedia("(pointer: coarse)"), wide = matchMedia("(orientation: landscape)");
+let touch = fingerFirst.matches;
+/* An iPhone held sideways. An iPad is never smaller than 700 across. */
+const flatPhone = () => touch && wide.matches && Math.min(screen.width, screen.height) < 600;
+
+/* =====================================================================
+   B. THE MAP (the same every time; nothing here is random)
+   ===================================================================== */
+
+/* The right route, as a list of legs: [length, heading in degrees, distance over which it turns].
+   The turns get sharper up to the second fork. */
+const LEGS = [
+  [1800, 0, 1],                                                   // Indian Ocean
+  [900, 0, 1],                                                    // Red Sea
+  [500, -18, 300], [550, 22, 300], [550, -26, 300], [350, 0, 250],// gentle bends
+  [480, -50, 220], [400, 0, 250],                                 // fork 1: the right way is LEFT
+  [500, 35, 280], [520, -40, 290], [500, 44, 290], [480, -48, 290], [450, 48, 290], [350, 0, 200], // tighter bends
+  [480, 50, 220], [400, 0, 250],                                  // fork 2: the right way is RIGHT
+  [500, -28, 300], [520, 30, 300], [520, -30, 300], [520, 28, 300], [390, 0, 250],   // side wind part
+  [600, -16, 350], [650, 18, 350], [650, -18, 350], [600, 14, 350], [550, 0, 250]    // cargo ship part
+];
+const OCEAN_END = 1800, CANAL_START = 2700, FORK1 = 4650, FORK2 = 8330;
+const WIND_START = 9210, WIND_END = 11660, CARGO_START = 11660;
+
+/* How wide the water is: [distance along the route, half the width]. Smoothly blended in between. */
+const WIDTHS = [
+  [0, 500], [1800, 500], [2700, 150], [4300, 135], [4650, 130], [5530, 122], [5900, 118], [8000, 97],
+  [8330, 106], [8700, 108], [9210, 116], [11500, 118], [11900, 135], [14480, 135], [14710, 200]
+];
+
+const smooth = t => { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const mix = (a, b, t) => a + (b - a) * t;
+
+function blend(table, s) {
+  if (s <= table[0][0]) return table[0][1];
+  for (let i = 1; i < table.length; i++) {
+    if (s <= table[i][0]) {
+      const a = table[i - 1], b = table[i];
+      return mix(a[1], b[1], smooth((s - a[0]) / (b[0] - a[0])));
+    }
+  }
+  return table[table.length - 1][1];
+}
+
+/* Turns a list of legs into a line of points, one every 10 units. */
+const GAP = 10;
+function buildLine(x, y, heading, legs, halfAt) {
+  const pts = [{ x, y, h: heading, half: halfAt(0) }];
+  let s = 0;
+  for (const [length, degrees, turn] of legs) {
+    const from = heading, to = degrees * RAD;
+    for (let d = 1; d <= length; d++) {
+      heading = mix(from, to, smooth(d / turn));
+      x += Math.sin(heading); y -= Math.cos(heading); s++;
+      if (s % GAP === 0) pts.push({ x, y, h: heading, half: halfAt(s) });
+    }
+  }
+  return pts;
+}
+
+const route = buildLine(0, 0, 0, LEGS, s => blend(WIDTHS, s));
+const ROUTE_LENGTH = (route.length - 1) * GAP;
+
+function pathAt(s) {
+  if (s >= ROUTE_LENGTH) {           // beyond the finish: straight on, north
+    const p = route[route.length - 1];
+    return { x: p.x, y: p.y - (s - ROUTE_LENGTH), heading: 0, half: p.half };
+  }
+  const f = Math.max(0, s) / GAP, i = Math.floor(f), t = f - i, a = route[i], b = route[i + 1];
+  return { x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), heading: mix(a.h, b.h, t), half: mix(a.half, b.half, t) };
+}
+
+const COAST_SOUTH = -OCEAN_END;                      // where the ocean ends and land begins
+const MOUTH = route[route.length - 1];               // where the canal opens into the Mediterranean
+const MED_Y = MOUTH.y;
+
+const SOUTH_HALF = pathAt(OCEAN_END + 130).half;     // how wide the water is where the Red Sea leaves the ocean
+
+const NORTH_GAP = pathAt((route.length - 1) * GAP - 90); // the same, where the canal leaves the land for the Mediterranean
+
+/* The two shorelines, slightly wavy, with rounded corners at the canal mouths. */
+function southCoast(x) {
+  const d = Math.max(0, Math.abs(x) - SOUTH_HALF);
+  return COAST_SOUTH - 130 * Math.exp(-d / 90) + 34 * smooth(d / 250) * Math.sin(x / 130);
+}
+function northCoast(x) {
+  const d = Math.max(0, Math.abs(x - NORTH_GAP.x) - NORTH_GAP.half);
+  return MED_Y + 90 * Math.exp(-d / 80) - 34 * smooth(d / 250) * Math.sin(x / 120);
+}
+
+/* The two forks. "dead" is the wrong branch: a short closed arm of water. */
+function makeFork(s, rightWay) {                     // rightWay: -1 left, +1 right
+  const at = pathAt(s), signS = s - 355, near = pathAt(signS);
+  // Stand the sign as close to the water as it can go without any part of it hanging over the bank.
+  // "k" is how big it is painted.
+  const stand = k => {
+    let out = near.half + 200 * k;
+    const wet = () => { for (let a = -190; a <= 190; a += 19) for (let b = -135; b <= 50; b += 18) if (nearest(route, near.x + rightWay * out + a * k, near.y + b * k, signS - 400, signS + 400).room > -20) return true; return false; };
+    while (wet()) out += 5;
+    return near.x + rightWay * out;
+  };
+  const dead = buildLine(at.x, at.y, at.heading, [[330, -50 * rightWay, 220], [230, -12 * rightWay, 220]],
+    d => mix(at.half - 6, 92, smooth(d / 250)));
+  return { s, rightWay, signS, signX: stand(1), tallX: stand(TALL.sign), signY: near.y, dead, deadLength: (dead.length - 1) * GAP };
+}
+const forks = [makeFork(FORK1, -1), makeFork(FORK2, 1)];
+/* Where a signpost is painted, and how big */
+const signNow = f => tall ? { x: f.tallX, k: TALL.sign } : { x: f.signX, k: 1 };
+
+/* The nearest place on a line of points to a spot on the map.
+   Returns how far along it is (s) and how much water is left to the bank there (room). */
+function nearest(line, x, y, fromS, toS) {
+  const last = line.length - 2;
+  let i = clamp(Math.floor(fromS / GAP), 0, last);
+  const end = clamp(Math.ceil(toS / GAP), 0, last);
+  let best = Infinity, bi = i, bt = 0;
+  for (; i <= end; i++) {
+    const a = line[i], b = line[i + 1], dx = b.x - a.x, dy = b.y - a.y;
+    const t = clamp(((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy), 0, 1);
+    const ex = a.x + dx * t - x, ey = a.y + dy * t - y, d = ex * ex + ey * ey;
+    if (d < best) { best = d; bi = i; bt = t; }
+  }
+  return { s: (bi + bt) * GAP, room: mix(line[bi].half, line[bi + 1].half, bt) - Math.sqrt(best) };
+}
+
+/* Is this spot water? "s" says roughly how far along the route we are, which keeps it quick. */
+function isWater(x, y, s) {
+  if (y > southCoast(x) || y < northCoast(x)) return true;
+  if (nearest(route, x, y, s - 220, s + 260).room >= 0) return true;
+  for (const f of forks) {
+    if (Math.abs(y - f.dead[0].y) < 800 && nearest(f.dead, x, y, 0, f.deadLength).room >= 0) return true;
+  }
+  return false;
+}
+
+/* Is the ship inside a wrong branch, rather than on the right route? */
+function inDeadBranch(x, y, s) {
+  for (const f of forks) {
+    if (Math.abs(y - f.dead[0].y) > 800) continue;
+    const d = nearest(f.dead, x, y, 0, f.deadLength);
+    if (d.s > 150 && d.room > nearest(route, x, y, s - 220, s + 260).room) return true;
+  }
+  return false;
+}
+
+/* The outline of the ship that counts as touching: a bit smaller than the picture. */
+const HULL_CORNERS = [[0, -29], [6, -18], [9.5, -4], [9.5, 12], [7, 25], [0, 27], [-7, 25], [-9.5, 12], [-9.5, -4], [-6, -18]];
+/* The same outline with extra points in between, close enough that nothing slips through */
+const HULL = HULL_CORNERS.flatMap((a, i) => { const b = HULL_CORNERS[(i + 1) % HULL_CORNERS.length]; return [a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]]; });
+
+/* ---- Side wind ----
+   Three gusts, always in the same places: [from, to, strength]. Plus pushes right, minus left.
+   The strength is a share of the ship's own speed, so it is equally fair on Calm and Brisk.
+   The wind does two things: it pushes the whole ship sideways, and it swings the bow downwind.
+   Let go of the keys and you are on the bank in about two seconds; short taps against it are enough.
+   Each gust grows and fades over GUST_EASE units, and there is calm water in between. */
+const GUSTS = [[9500, 9930, .30], [10450, 10870, -.32], [11200, 11640, .28]];
+const GUST_EASE = 130;
+const WIND_WARNING = 320;            // the arrow appears this far ahead: at least 1.6 seconds
+const BOW_SWING = .0049;             // how strongly a gust turns the bow, for each unit sailed
+function windAt(s) {
+  for (const [from, to, strength] of GUSTS) {
+    if (s > from && s < to) return strength * smooth((s - from) / GUST_EASE) * smooth((to - s) / GUST_EASE);
+  }
+  return 0;
+}
+/* How fast the wind turns the bow here, in radians a second (plus is to the right) */
+const windTurnAt = (s, sail) => windAt(s) * BOW_SWING * sail;
+/* The gust to warn about or show at this point, or null */
+const gustNear = s => GUSTS.find(([from, to]) => s > from - WIND_WARNING && s < to) || null;
+
+/* ---- Cargo ships ----
+   Three big slow ships, sailing the same way as you and keeping to one side: left, right, left.
+   They set off together when you pass CARGO_GO, at a fifth of your own speed, so you meet them
+   in the same places on Calm and on Brisk. They keep the same distance from each other, and
+   stop before the canal ends if somebody takes very long. */
+const CARGO_GO = 11500, CARGO_SEEN = 10900, CARGO_PACE = .2, CARGO_FAR = 740;
+const CARGO_LENGTH = 145, CARGO_WIDTH = 52;
+const CARGO_SHIPS = [                // where each one waits, and how far right (+) or left (-) of the middle
+  { from: 12060, offset: -88 }, { from: 12940, offset: 88 }, { from: 13820, offset: -88 }
+];
+const cargoAt = sh => sh.best < CARGO_SEEN ? [] : cargoPlaces(sh);
+function cargoPlaces(sh) {
+  const gone = Math.min(CARGO_FAR, sh.cargoTime * CARGO_PACE * SPEEDS[sh.speed].sail);
+  return CARGO_SHIPS.map((c, i) => {
+    const s = c.from + gone, p = pathAt(s);
+    return { x: p.x + Math.cos(p.heading) * c.offset, y: p.y + Math.sin(p.heading) * c.offset, heading: p.heading, len: CARGO_LENGTH, wid: CARGO_WIDTH, s, offset: c.offset, i };
+  });
+}
+/* Is this spot on a cargo ship? The shape that counts is a little smaller than the picture:
+   a long box with a pointed bow. */
+function onCargo(c, x, y) {
+  const dx = x - c.x, dy = y - c.y, co = Math.cos(c.heading), si = Math.sin(c.heading);
+  const across = Math.abs(dx * co + dy * si), back = -dx * si + dy * co;     // back: from the middle towards the stern
+  const half = CARGO_LENGTH / 2 - 4, wide = CARGO_WIDTH / 2 - 4;
+  if (Math.abs(back) > half) return false;
+  const bow = clamp((back + half) / 30, 0, 1);
+  return across <= wide * bow;
+}
+
+/* =====================================================================
+   C. THE GAME RULES
+   ===================================================================== */
+let speed = "calm";                 // the choice for the next try
+let mode = "start";                 // start, ready, playing, paused, stuck, won or board
+let ship, before;                   // where the ship is now, and one step ago (for smooth drawing)
+let held = [];                      // arrow keys held down, latest last
+const fingers = new Map();          // fingers steering on a touch screen: which half each is on, -1 left, 1 right
+/* Forgets every key and finger that is down. A finger still held afterwards steers nothing
+   and presses nothing: it has to be lifted and put down again. */
+function letGo() { held = []; fingers.clear(); }
+/* Which way the player steers: -1 left, 0 straight on, 1 right. Of two keys the latest one
+   counts. Fingers on both halves together sail straight. */
+function steering() {
+  if (held.length) return held[held.length - 1] === "ArrowLeft" ? -1 : 1;
+  const sides = [...fingers.values()];
+  return (sides.includes(1) ? 1 : 0) - (sides.includes(-1) ? 1 : 0);
+}
+
+function newTry() {
+  ship = { x: 0, y: 0, heading: 0, turning: 0, s: 0, best: 0, time: 0, cargoTime: 0, speed, hit: null, camX: 0, sinceEnd: 0, hitX: 0, hitY: 0 };
+  before = { ...ship };
+  trail = [];
+  letGo();
+}
+let trail = [];                     // the white wake behind the ship
+let viewW = 1280, viewH = VIEW_H;   // how much of the map the picture shows
+let tall = false;                   // an upright screen
+let shipDown = SHIP_ON_SCREEN;      // how far down the picture the ship sits
+
+const percentOf = sh => mode === "won" ? 100 : Math.min(99, Math.floor(sh.best / ROUTE_LENGTH * 100));
+
+/* One tiny step of sailing. */
+function sail() {
+  before = { ...ship };
+  const v = SPEEDS[ship.speed];
+  const want = steering();
+  ship.turning += (want * v.turn - ship.turning) * Math.min(1, STEP * 14);
+  ship.heading = clamp(ship.heading + (ship.turning + windTurnAt(ship.s, v.sail)) * STEP, -MAX_HEADING, MAX_HEADING);
+
+  let dx = (Math.sin(ship.heading) + windAt(ship.s)) * v.sail * STEP;
+  const dy = -Math.cos(ship.heading) * v.sail * STEP;
+  // In the open ocean the edge holds the ship gently. This is never a crash.
+  if (ship.y > COAST_SOUTH - 130 && dx * ship.x > 0) dx *= clamp((OCEAN_LIMIT - Math.abs(ship.x)) / 70, 0, 1);
+  ship.x += dx; ship.y += dy; ship.time += STEP;
+  follow();
+
+  if (ship.y <= MED_Y) { ship.s = ship.best = ROUTE_LENGTH; finish("won"); return; }
+
+  // How far along the right route? A wrong branch adds nothing.
+  const dead = inDeadBranch(ship.x, ship.y, ship.s);
+  if (!dead) {
+    ship.s = nearest(route, ship.x, ship.y, ship.s - 100, ship.s + 150).s;
+    ship.best = Math.max(ship.best, ship.s);
+  }
+
+  for (const [at, sound] of PLACE_SOUNDS) if (before.best < at && ship.best >= at) play(sound);
+
+  if (ship.best >= CARGO_GO) ship.cargoTime += STEP;
+  const cargo = cargoAt(ship).filter(k => Math.abs(k.y - ship.y) < 160);
+
+  // Touching anything ends the try.
+  const c = Math.cos(ship.heading), n = Math.sin(ship.heading);
+  for (const [a, b] of HULL) {
+    const px = ship.x + a * c - b * n, py = ship.y + a * n + b * c;
+    const bumped = cargo.some(k => onCargo(k, px, py));
+    if (bumped || !isWater(px, py, ship.s)) {
+      ship.hit = bumped ? "cargo ship" : dead ? "dead end" : "bank"; ship.hitX = px; ship.hitY = py;
+      finish("stuck");
+      return;
+    }
+  }
+}
+
+/* The view slides sideways after the ship, looking a little the way it is heading. */
+function follow() {
+  ship.camX += (lookX() - ship.camX) * STEP * 2.8;
+  if (Math.round(ship.time / STEP) % 6 === 0) {
+    trail.push({ x: ship.x - Math.sin(ship.heading) * 28, y: ship.y + Math.cos(ship.heading) * 28, h: ship.heading, t: ship.time });
+    if (trail.length > 45) trail.shift();
+  }
+}
+
+/* Where the middle of the picture wants to be. A tall screen sees less to the sides, so there it
+   also looks at where the canal goes next. Phones and tablets lean towards a signpost until the fork.
+   The ship always stays well inside the picture. Only the picture depends on this, never the game. */
+function lookX() {
+  const plain = ship.x + Math.sin(ship.heading) * 130;
+  if (!tall && !touch) return plain;
+  let x = tall ? (plain + pathAt(ship.s + 300).x + pathAt(ship.s + 600).x) / 3 : plain;
+  for (const f of forks) if (ship.s > f.signS - 900 && ship.s < f.s + 20) {
+    const at = signNow(f), edge = at.x + f.rightWay * 205 * at.k;       // the far end of the sign, with a little air
+    x = f.rightWay > 0 ? Math.max(x, edge - viewW / 2) : Math.min(x, edge + viewW / 2);
+  }
+  return clamp(x, ship.x - viewW / 2 + 90, ship.x + viewW / 2 - 90);
+}
+
+/* After winning, the ship sails on by itself behind the card. */
+function sailOn() {
+  before = { ...ship };
+  ship.sinceEnd += STEP; ship.time += STEP;
+  ship.heading *= 1 - STEP * 1.5;
+  const v = SPEEDS[ship.speed].sail * 0.6;
+  ship.x += Math.sin(ship.heading) * v * STEP; ship.y -= Math.cos(ship.heading) * v * STEP;
+  follow();
+}
+
+let finalTime = 0;                  // the clock at the moment the try ended
+function finish(result) {
+  finalTime = ship.time;
+  mode = result;
+  recordTry();
+  play(result === "won" ? "fanfare" : "bump");
+  letGo();
+  showScreens();
+}
+
+/* ---- Remembering things on this device ----
+   Everything is kept in the browser's own storage. If the browser refuses,
+   the game carries on and simply forgets when it is closed. */
+let canSave = true;
+const memory = {
+  read(key, otherwise) {
+    try { const v = localStorage.getItem(STORE + key); return v === null ? otherwise : JSON.parse(v); }
+    catch (e) { return otherwise; }
+  },
+  write(key, value) {
+    try { localStorage.setItem(STORE + key, JSON.stringify(value)); canSave = true; }
+    catch (e) { canSave = false; }
+  }
+};
+memory.write("check", 1);            // finds out at once whether saving works
+
+/* ---- Players and turns ---- */
+const tidyName = n => String(n).replace(/\s+/g, " ").trim().slice(0, 12);
+const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+let players = [];                    // the names, in list order
+let turn = 0;                        // whose turn it is (place in the list)
+let tryNumber = 1;                   // which try of this turn
+const favourite = {};                // the speed each player chose last, so nobody gets someone else's
+{
+  const saved = memory.read("names", []);
+  if (Array.isArray(saved)) for (const n of saved.map(tidyName)) {
+    if (n && players.length < 4 && !players.some(p => sameName(p, n))) players.push(n);
+  }
+}
+
+/* Reads the four name boxes. Returns what is wrong with them, or "" when all is well. */
+function takeNames(typed) {
+  const list = typed.map(tidyName).filter(Boolean);
+  if (!list.length) return "Type at least one name first.";
+  const double = list.find((n, i) => list.findIndex(m => sameName(m, n)) !== i);
+  if (double) return "Two players are called " + double + ". Change one of them.";
+  // If the same people carry on, the next player stays the next player.
+  const next = players[turn];
+  players = list;
+  turn = Math.max(0, players.findIndex(n => next && sameName(n, next)));
+  memory.write("names", players);
+  return "";
+}
+
+/* ---- Scores ----
+   One best result for each name, for example
+     { won: true,  tenths: 1036, speed: "brisk" }   reached the Mediterranean in 1:43.6
+     { won: false, percent: 57,  speed: "calm" }    got 57% of the way
+   Times are kept in tenths of a second, exactly as they are shown. */
+let scores = (() => {
+  const saved = memory.read("scores", {}), good = {};
+  if (saved && typeof saved === "object") for (const [name, r] of Object.entries(saved)) {
+    if (r && SPEEDS[r.speed] && (r.won ? r.tenths > 0 : r.percent >= 0)) good[name] = r;   // skip anything damaged
+  }
+  return good;
+})();
+const scoreOf = name => Object.hasOwn(scores, name.toLowerCase()) ? scores[name.toLowerCase()] : null;
+
+/* Above zero when a beats b: a win beats any distance, then faster, or further. */
+function compare(a, b) {
+  if (!a || !b) return (a ? 1 : 0) - (b ? 1 : 0);
+  if (a.won !== b.won) return a.won ? 1 : -1;
+  return a.won ? b.tenths - a.tenths : a.percent - b.percent;
+}
+/* What the try on screen is worth: ended, or still under way */
+const resultNow = () => mode === "won"
+  ? { won: true, tenths: inTenths(finalTime), speed: ship.speed }
+  : { won: false, percent: percentOf(ship), speed: ship.speed };
+/* Puts a result on the scoreboard, but only if it beats the player's best so far. */
+function keepBest(result) {
+  const name = players[turn];
+  if (compare(result, scoreOf(name)) <= 0) return;
+  scores[name.toLowerCase()] = result;
+  memory.write("scores", scores);
+}
+let scoreBefore = null;              // the player's score when this turn began, for "Quit without saving"
+let turnBest = null;                 // the best ended try of this turn
+/* Called the moment a try ends, so closing the window afterwards loses nothing. */
+function recordTry() {
+  const result = resultNow();
+  if (compare(result, turnBest) > 0) turnBest = result;
+  keepBest(result);
+}
+/* Cleared scores never come back, not even by stopping in the middle of a turn. */
+function clearScores() {
+  scores = {};
+  scoreBefore = turnBest = null;
+  memory.write("scores", scores);
+}
+
+let peekFrom = null;                 // set when somebody only takes a look: the screen to go back to
+let clearing = false;                // the "Clear all scores?" question is open
+let justPlayed = "";
+function openBoard() {               // after the third try of a turn
+  peekFrom = null;
+  mode = "board";
+  newTry();
+  showScreens();
+}
+/* A look at the scores at any moment. Nothing about the game changes: a try under way
+   is paused first, and Back goes to exactly the same screen. */
+function peekAtScores() {
+  if (mode === "board") return;
+  pause();
+  peekFrom = mode;
+  mode = "board";
+  if (document.activeElement) document.activeElement.blur();
+  showScreens();
+}
+function endPeek() {
+  mode = peekFrom;
+  peekFrom = null;
+  if (document.activeElement) document.activeElement.blur();
+  showScreens();
+}
+
+function callPlayer() {              // shows "Ann's turn"
+  tryNumber = 1;
+  scoreBefore = scoreOf(players[turn]);
+  turnBest = null;
+  mode = "ready";
+  speed = favourite[players[turn].toLowerCase()] || speed;
+  newTry();
+  showScreens();
+}
+function afterTry() {                // the one press on the stuck or win card
+  if (tryNumber < TRIES) { tryNumber++; startTry(); }
+  else endTurn();
+}
+const nextPlayer = () => { turn = (turn + 1) % players.length; };
+function endTurn() { justPlayed = players[turn]; nextPlayer(); openBoard(); }
+
+/* ---- Stopping in the middle of a turn ----
+   The stop card lies on top of whatever was there: "mode" stays paused, ready, stuck or won
+   underneath, so "Keep playing" only has to take the card away again. */
+let stopping = false;                // the stop card is open
+let stopChangedAt = -1e9;            // when it last opened or closed
+const inTurn = () => mode !== "start" && mode !== "board";
+/* The best result of this turn, counting a try that is still under way. Null if there is none.
+   A try that has ended is already in turnBest, so it is not counted twice. */
+function stopResult() {
+  if (mode !== "paused") return turnBest;
+  const soFar = resultNow();
+  return compare(soFar, turnBest) > 0 ? soFar : turnBest;
+}
+function openStop() {
+  if (!inTurn() || stopping) return;
+  pause();
+  hushWind();
+  stopping = true;
+  stopChangedAt = frameTime;
+  showScreens();
+  el("btn-stop-keep").focus();       // the safe answer is the one Space and Enter press
+}
+function closeStop() {
+  stopping = false;
+  stopChangedAt = frameTime;
+  if (document.activeElement) document.activeElement.blur();
+}
+function keepPlaying() { closeStop(); showScreens(); }
+function saveAndFinish() {
+  const result = stopResult();
+  if (result) keepBest(result);
+  closeStop();
+  endTurn();
+}
+function quitTurn() {
+  const key = players[turn].toLowerCase();
+  if (scoreBefore) scores[key] = scoreBefore; else delete scores[key];
+  memory.write("scores", scores);
+  closeStop();
+  nextPlayer();
+  backToStart();
+}
+
+/* ---- Sounds ----
+   Short, soft notes made on the spot by the browser. If sound is not available,
+   everything here quietly does nothing. */
+let muted = memory.read("mute", false) === true;
+let audio = null, loudness = null;
+function wakeAudio() {               // browsers allow sound only after a real key press or click
+  try {
+    if (!audio) {
+      const Audio = window.AudioContext || window.webkitAudioContext;
+      audio = new Audio();
+      loudness = audio.createGain();
+      loudness.gain.value = muted ? 0 : .5;
+      loudness.connect(audio.destination);
+    }
+    if (audio.state !== "running") audio.resume().catch(() => {});   // iPhones also say "interrupted", after a call
+  } catch (e) { audio = null; }
+}
+/* One note: pitch, when it starts, how long, how loud, its colour, and the pitch it slides to */
+function note(pitch, wait, long, loud, kind, slideTo) {
+  const at = audio.currentTime + wait, o = audio.createOscillator(), v = audio.createGain();
+  o.type = kind || "sine";
+  o.frequency.setValueAtTime(pitch, at);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, at + long);
+  v.gain.setValueAtTime(.0001, at);
+  v.gain.exponentialRampToValueAtTime(loud, at + .015);
+  v.gain.exponentialRampToValueAtTime(.0001, at + long);
+  o.connect(v); v.connect(loudness);
+  o.start(at); o.stop(at + long + .05);
+}
+const SOUNDS = {
+  click()   { note(620, 0, .07, .18, "triangle"); },
+  sail()    { note(330, 0, .22, .3, "triangle"); note(440, .11, .22, .3, "triangle"); note(660, .22, .35, .3, "triangle"); },
+  bell()    { for (const t of [0, .32]) { note(1175, t, .9, .22); note(2350, t, .45, .07); } },
+  bump()    { note(170, 0, .32, .7, "triangle", 48); note(95, .05, .3, .35, "square", 40); note(300, .3, .4, .16, "triangle", 150); },
+  horn()    { note(147, 0, 1.1, .22, "sawtooth"); note(110, 0, 1.1, .3, "triangle"); },
+  // Wind: soft hiss that swells and fades
+  whoosh()  {
+    const long = 3, size = Math.floor(audio.sampleRate * long), hiss = audio.createBuffer(1, size, audio.sampleRate), d = hiss.getChannelData(0);
+    for (let i = 0; i < size; i++) d[i] = Math.random() * 2 - 1;      // only the sound is random, never the game
+    const at = audio.currentTime, from = audio.createBufferSource(), band = audio.createBiquadFilter(), v = audio.createGain();
+    from.buffer = hiss; band.type = "bandpass"; band.Q.value = 1.1;
+    band.frequency.setValueAtTime(320, at); band.frequency.linearRampToValueAtTime(950, at + 1.2); band.frequency.linearRampToValueAtTime(380, at + long);
+    v.gain.setValueAtTime(.0001, at); v.gain.linearRampToValueAtTime(.5, at + 1); v.gain.linearRampToValueAtTime(.35, at + 2); v.gain.linearRampToValueAtTime(.0001, at + long);
+    from.connect(band); band.connect(v); v.connect(loudness); from.start(at); from.stop(at + long);
+    windSound = from;
+  },
+  fanfare() { [523, 659, 784, 1047, 784, 1047].forEach((p, i) => { note(p, i * .14, i === 5 ? .9 : .22, .3, "triangle"); note(p / 2, i * .14, .22, .14); }); }
+};
+let windSound = null;                // the latest gust, so the stop card can silence it
+function hushWind() {
+  try { if (windSound) windSound.stop(); } catch (e) { /* it had already ended */ }
+  windSound = null;
+}
+function play(name) {
+  if (muted || !audio) return;
+  try { SOUNDS[name](); } catch (e) { /* no sound is better than no game */ }
+}
+function setMute(on) {
+  muted = on;
+  memory.write("mute", muted);
+  try { if (loudness) loudness.gain.value = muted ? 0 : .5; } catch (e) { /* never mind */ }
+}
+/* Sounds that belong to a place on the route: [distance, sound] */
+const PLACE_SOUNDS = [[forks[0].signS - 380, "bell"], [forks[1].signS - 380, "bell"], [11700, "horn"], [12780, "horn"], [13850, "horn"], ...GUSTS.map(q => [q[0] - 90, "whoosh"])];
+
+/* =====================================================================
+   D. DRAWING (nothing here affects the game)
+   ===================================================================== */
+const canvas = document.getElementById("world"), g = canvas.getContext("2d");
+let scale = 1;
+const INK = "#12304a", SEA = "#2aa9dc", SHALLOW = "#7fdcef", SAND = "#f7d98f", WET = "#dfae5c";
+
+function resize() {
+  const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight), dpr = Math.min(2, devicePixelRatio || 1);
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  tall = h > w;
+  shipDown = tall ? TALL.shipOnScreen : SHIP_ON_SCREEN;
+  viewH = tall ? (w < 600 ? TALL.phoneW : TALL.tabletW) * h / w : Math.max(VIEW_H, MIN_VIEW_W * h / w);
+  viewW = viewH * w / h;
+  scale = canvas.height / viewH;
+}
+addEventListener("resize", () => { resize(); arrange(); });
+
+/* A fixed scatter: the same "random-looking" number for the same place, every time. */
+function scatter(a, b) { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); }
+
+/* Palms, dunes, pyramids and so on, placed on land only, well clear of the water. */
+const decor = [];
+(function placeDecor() {
+  const size = { palm: 46, dune: 62, pyramid: 105, camel: 44, house: 52, tuft: 18 };
+  let s = OCEAN_END;
+  for (let y = COAST_SOUTH - 190, row = 0; y > MED_Y + 190; y -= 92, row++) {
+    while (s < ROUTE_LENGTH && pathAt(s).y > y) s += 10;
+    const middle = pathAt(s).x;
+    for (let col = -13; col <= 13; col++) {
+      const r = scatter(col + 50, row), x = middle + col * 100 + (scatter(row, col) - .5) * 70, yy = y + (scatter(row + 9, col) - .5) * 60;
+      const kind = r < .27 ? "palm" : r < .45 ? "dune" : r < .49 ? "pyramid" : r < .53 ? "camel" : r < .57 ? "house" : r < .8 ? "tuft" : null;
+      if (!kind) continue;
+      const need = size[kind];
+      if (-nearest(route, x, yy, s - 700, s + 700).room < need + 24) continue;
+      if (forks.some(f => -nearest(f.dead, x, yy, 0, f.deadLength).room < need + 24)) continue;
+      if (forks.some(f => Math.hypot(x - f.signX, yy - f.signY + 60) < need + 190)) continue;
+      if (forks.some(f => { const e = f.dead[f.dead.length - 1]; return Math.hypot(x - e.x, yy - e.y + 150) < need + 105; })) continue;
+      if (decor.some(o => Math.abs(o.y - yy) < 260 && Math.hypot(o.x - x, o.y - yy) < (size[o.kind] + need) * .8)) continue;
+      decor.push({ kind, x, y: yy, k: .85 + scatter(col, row + 3) * .35, flip: scatter(col + 7, row) < .5 ? -1 : 1 });
+    }
+  }
+  decor.sort((a, b) => a.y - b.y);
+})();
+
+function shape(points, fill, line, width) {
+  g.beginPath();
+  points.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
+  g.closePath();
+  if (fill) { g.fillStyle = fill; g.fill(); }
+  if (line) { g.strokeStyle = line; g.lineWidth = width || 2.5; g.lineJoin = "round"; g.stroke(); }
+}
+function oval(x, y, a, b, fill, turn) { g.beginPath(); g.ellipse(x, y, a, b, turn || 0, 0, 7); g.fillStyle = fill; g.fill(); }
+
+const draws = {
+  palm() {
+    oval(6, 26, 24, 8, "rgba(150,95,30,.28)");
+    g.strokeStyle = "#8b5a2b"; g.lineWidth = 7; g.lineCap = "round";
+    g.beginPath(); g.moveTo(0, 26); g.quadraticCurveTo(7, 4, 2, -14); g.stroke();
+    for (let i = 0; i < 6; i++) {
+      const a = i * Math.PI / 3 + .3;
+      g.save(); g.translate(2, -16); g.rotate(a); g.beginPath(); g.moveTo(0, 0);
+      g.quadraticCurveTo(16, -13, 32, 3); g.quadraticCurveTo(15, 3, 0, 0);
+      g.fillStyle = i % 2 ? "#37a24a" : "#55bf58"; g.fill(); g.restore();
+    }
+    oval(-1, -12, 4, 4, "#7a4a1e"); oval(6, -11, 4, 4, "#7a4a1e");
+  },
+  dune() {
+    g.beginPath(); g.moveTo(-58, 14); g.quadraticCurveTo(-18, -30, 12, -14); g.quadraticCurveTo(34, -4, 58, 14); g.closePath();
+    g.fillStyle = "#f0c873"; g.fill();
+    g.beginPath(); g.moveTo(12, -14); g.quadraticCurveTo(4, 4, 18, 14); g.lineTo(58, 14); g.quadraticCurveTo(34, -4, 12, -14);
+    g.fillStyle = "#e3b45c"; g.fill();
+  },
+  pyramid() {
+    shape([[-88, 56], [0, -72], [88, 56]], "#f0bf5b", "#9b6b22", 3);
+    shape([[0, -72], [88, 56], [26, 56]], "#d39a3c", "#9b6b22", 3);
+    g.strokeStyle = "rgba(155,107,34,.55)"; g.lineWidth = 2.5; g.beginPath();
+    for (const [a, b, c] of [[-60, 16, 13], [-34, -22, 5], [-73, 35, 20]]) { g.moveTo(a, b); g.lineTo(c, b); }
+    g.stroke();
+  },
+  camel() {
+    oval(0, 24, 30, 6, "rgba(150,95,30,.28)");
+    g.strokeStyle = "#a86f34"; g.lineWidth = 5; g.lineCap = "round"; g.beginPath();
+    for (const x of [-16, -9, 9, 16]) { g.moveTo(x, 4); g.lineTo(x, 23); }
+    g.moveTo(18, 2); g.quadraticCurveTo(32, 2, 30, -18); g.stroke();
+    oval(0, 1, 22, 11, "#c98d4b"); oval(-2, -9, 10, 10, "#c98d4b"); oval(34, -20, 8, 5, "#c98d4b");
+    oval(35, -21, 1.5, 1.5, INK); shape([[-10, -8], [8, -8], [10, 6], [-12, 6]], "#d6402f");
+  },
+  house() {
+    shape([[-34, 28], [-34, -12], [34, -12], [34, 28]], "#fff3dc", "#9b6b22", 3);
+    g.beginPath(); g.arc(-8, -12, 19, Math.PI, 0); g.closePath(); g.fillStyle = "#3f8fc4"; g.fill(); g.strokeStyle = "#9b6b22"; g.stroke();
+    shape([[-13, 28], [-13, 8], [-1, 8], [-1, 28]], "#8b5a2b"); shape([[13, 2], [23, 2], [23, 12], [13, 12]], "#6bb6da");
+  },
+  tuft() {
+    g.strokeStyle = "#8fae45"; g.lineWidth = 3.5; g.lineCap = "round"; g.beginPath();
+    for (const x of [-8, -3, 3, 8]) { g.moveTo(x * .4, 7); g.lineTo(x, -8 + Math.abs(x) * .5); }
+    g.stroke();
+  }
+};
+
+/* Adds one arm of water to the current outline, made wider or narrower by "extra". */
+function arm(line, from, to, extra, roundEnd) {
+  from = clamp(from, 0, line.length - 1); to = clamp(to, 0, line.length - 1);
+  if (to <= from) return;
+  for (let i = from; i <= to; i++) { const p = line[i], w = p.half + extra; const x = p.x - Math.cos(p.h) * w, y = p.y - Math.sin(p.h) * w; i === from ? g.moveTo(x, y) : g.lineTo(x, y); }
+  if (roundEnd && to === line.length - 1) {
+    const p = line[to]; g.arc(p.x, p.y, p.half + extra, p.h + Math.PI, p.h + 2 * Math.PI);
+  }
+  for (let i = to; i >= from; i--) { const p = line[i], w = p.half + extra; g.lineTo(p.x + Math.cos(p.h) * w, p.y + Math.sin(p.h) * w); }
+  g.closePath();
+}
+
+function drawSea(left, top, right, bottom, clock) {
+  g.fillStyle = SEA; g.fillRect(left, top, right - left, bottom - top);
+  if (bottom < MED_Y - 120 || top > COAST_SOUTH + 120) return;
+
+  // Dry land everywhere between the two seas
+  g.fillStyle = SAND;
+  const landTop = Math.max(top, MED_Y - 200), landBottom = Math.min(bottom, COAST_SOUTH + 200);
+  g.fillRect(left, landTop, right - left, landBottom - landTop);
+  const hasNorth = top < MED_Y + 200, hasSouth = bottom > COAST_SOUTH - 300;
+
+  // The water, in layers: wet sand, white foam, shallows, then deep water. In each layer the
+  // canal and the open seas are painted together, so the shoreline is one unbroken line.
+  // The outer edge of the foam line is exactly where the bank begins.
+  let a = 0; while (a < route.length - 1 && route[a].y > bottom + 260) a += 5;
+  let b = a; while (b < route.length - 1 && route[b].y > top - 260) b += 5;
+  a = Math.max(a - 5, 170);
+  for (const [extra, colour] of [[15, WET], [0, "#fff"], [-5, SHALLOW], [-17, SEA]]) {
+    g.fillStyle = colour;
+    g.beginPath(); arm(route, a, b, extra);
+    for (const f of forks) if (Math.abs(f.dead[0].y - top) < viewH + 960) arm(f.dead, 0, f.dead.length - 1, extra, true);
+    g.fill("nonzero");
+    if (hasSouth) sea(southCoast, -extra, bottom + 400);
+    if (hasNorth) sea(northCoast, extra, top - 400);
+  }
+
+  // Fills an open sea from its shoreline out to the far edge of the picture
+  function sea(coast, shift, far) {
+    g.beginPath(); g.moveTo(left - 60, far);
+    for (let x = left - 60; x <= right + 60; x += 6) g.lineTo(x, coast(x) + shift);
+    g.lineTo(right + 60, far); g.closePath(); g.fill();
+  }
+}
+
+/* Little moving wave marks. They are faint lines, so they never look like something to avoid. */
+function drawWaves(left, top, right, bottom, clock) {
+  g.strokeStyle = "rgba(255,255,255,.42)"; g.lineWidth = 3; g.lineCap = "round"; g.beginPath();
+  for (let r = Math.floor(top / 88); r <= Math.ceil(bottom / 88); r++) for (let c = Math.floor(left / 130); c <= Math.ceil(right / 130); c++) {
+    const x = c * 130 + scatter(c, r) * 90 + Math.sin(clock * .9 + r * 2 + c) * 7, y = r * 88 + scatter(r, c + 5) * 60;
+    if (y < southCoast(x) + 50 && y > northCoast(x) - 50) {
+      let hit = nearest(route, x, y, ship.s - 700, ship.s + Math.max(1300, viewH * 1.5)).room;
+      for (const f of forks) if (Math.abs(f.dead[0].y - y) < 800) hit = Math.max(hit, nearest(f.dead, x, y, 0, f.deadLength).room);
+      if (hit < 42) continue;
+    }
+    g.moveTo(x - 14, y); g.quadraticCurveTo(x - 7, y - 7, x, y); g.quadraticCurveTo(x + 7, y + 7, x + 14, y);
+  }
+  g.stroke();
+}
+
+function words(text, x, y, size, fill, line, thick) {
+  g.font = "900 " + size + 'px "Segoe UI","Trebuchet MS",Verdana,sans-serif'; g.textAlign = "center"; g.textBaseline = "middle";
+  if (line) { g.strokeStyle = line; g.lineWidth = thick || 6; g.lineJoin = "round"; g.strokeText(text, x, y); }
+  g.fillStyle = fill; g.fillText(text, x, y);
+}
+
+/* Streaks of wind racing across the picture, stronger as the gust grows. */
+let windShift = 0;
+function drawWind(left, top) {
+  const w = windAt(ship.s);
+  if (Math.abs(w) < .01) return;
+  const way = Math.sign(w), wide = viewW + 400;
+  g.strokeStyle = "rgba(255,255,255," + Math.min(.95, Math.abs(w) * 5) + ")"; g.lineCap = "round";
+  for (let i = 0; i < 34; i++) {
+    g.lineWidth = 4 + (i % 3) * 1.5;
+    const x = left - 200 + ((scatter(i, 21) * wide + windShift * (.8 + scatter(i, 22) * .5)) % wide + wide) % wide;
+    const y = top + ((scatter(i, 23) * viewH - top) % viewH + viewH) % viewH, long = 120 + scatter(i, 24) * 130;
+    g.beginPath(); g.moveTo(x - way * long, y); g.quadraticCurveTo(x - way * long * .5, y - 9, x, y);
+    if (i % 3 === 0) g.arc(x, y - 11, 11, Math.PI / 2, way > 0 ? -Math.PI * .8 : Math.PI * 1.8, way > 0);   // a curl at the tip
+    g.stroke();
+  }
+}
+
+/* Spray flying off the ship, away on the side the wind blows to. */
+function drawSpray(x, y) {
+  const w = windAt(ship.s), way = Math.sign(w), force = Math.min(1, Math.abs(w) / .25);
+  if (force < .1) return;
+  g.fillStyle = "#fff"; g.strokeStyle = "rgba(18,48,74,.35)"; g.lineWidth = 1.2;
+  for (let i = 0; i < 16; i++) {
+    const t = (clock * 1.7 + scatter(i, 31)) % 1;            // each drop's little flight, from 0 to 1
+    const px = x + way * (4 + t * (45 + scatter(i, 32) * 55)) * force, py = y + (scatter(i, 33) - .5) * 58 - Math.sin(t * Math.PI) * 16;
+    g.globalAlpha = 1 - t; g.beginPath(); g.arc(px, py, 2 + scatter(i, 34) * 3, 0, 7); g.fill(); g.stroke();
+  }
+  g.globalAlpha = 1;
+}
+
+/* A signpost: a green board with a tick for the right way, a red one with a cross for the dead end. */
+function drawSign(f) {
+  const at = signNow(f);
+  g.save(); g.translate(at.x, f.signY); g.scale(at.k, at.k);
+  oval(4, 34, 40, 9, "rgba(150,95,30,.3)");
+  shape([[-8, 34], [-8, -128], [8, -128], [8, 34]], "#8b5a2b", INK, 3);
+  board(-92, f.rightWay, "#17803d", "MEDITERRANEAN", 25);
+  board(-30, -f.rightWay, "#c7261d", "DEAD END", 27);
+  g.restore();
+
+  function board(y, side, colour, text, size) {
+    const w = 152, h = 27;             // the board ends in a point on the side it sends you
+    shape([[-w * side, y - h], [w * side, y - h], [(w + 24) * side, y], [w * side, y + h], [-w * side, y + h]], colour, INK, 4);
+    words(text, -17 * side, y + 1, size, "#fff");
+    g.save(); g.translate(130 * side, y); g.rotate(side * 45 * RAD);
+    shape([[0, -21], [15, -2], [6, -2], [6, 18], [-6, 18], [-6, -2], [-15, -2]], "#fff"); g.restore();
+    // tick or cross on a round badge, on the other end
+    const bx = -(w + 8) * side; oval(bx, y, 20, 20, "#fff"); g.beginPath(); g.arc(bx, y, 20, 0, 7); g.strokeStyle = INK; g.lineWidth = 3.5; g.stroke();
+    g.strokeStyle = colour; g.lineWidth = 6; g.lineCap = "round"; g.beginPath();
+    if (colour === "#17803d") { g.moveTo(bx - 9, y + 1); g.lineTo(bx - 2, y + 8); g.lineTo(bx + 9, y - 8); }
+    else { g.moveTo(bx - 8, y - 8); g.lineTo(bx + 8, y + 8); g.moveTo(bx + 8, y - 8); g.lineTo(bx - 8, y + 8); }
+    g.stroke();
+  }
+}
+
+/* The closed end of a wrong branch: a striped barrier on the beach. */
+function drawDeadEnd(f) {
+  const e = f.dead[f.dead.length - 1];
+  g.save(); g.translate(e.x + Math.sin(e.h) * (e.half + 62), e.y - Math.cos(e.h) * (e.half + 62));
+  for (const x of [-58, 58]) shape([[x - 6, 26], [x - 6, -30], [x + 6, -30], [x + 6, 26]], "#8b5a2b", INK, 3);
+  g.save(); g.beginPath(); g.rect(-84, -24, 168, 34); g.fillStyle = "#fff"; g.fill(); g.clip();
+  for (let x = -110; x < 100; x += 44) shape([[x, 10], [x + 22, 10], [x + 48, -24], [x + 26, -24]], "#e0352b");
+  g.restore(); g.strokeStyle = INK; g.lineWidth = 4; g.strokeRect(-84, -24, 168, 34);
+  words("DEAD END", 0, -52, 30, "#fff", INK, 8);
+  g.restore();
+}
+
+function drawTrail(now) {
+  if (trail.length < 2) return;
+  for (let i = 1; i < trail.length; i++) {
+    const a = trail[i - 1], b = trail[i], age = (now - b.t) / 2.3;
+    if (age >= 1) continue;
+    g.strokeStyle = "rgba(255,255,255," + (.75 * (1 - age)) + ")"; g.lineWidth = 4 - 2 * age; g.lineCap = "round"; g.beginPath();
+    for (const side of [-1, 1]) {
+      const wa = 7 + (now - a.t) * 10, wb = 7 + (now - b.t) * 10;
+      g.moveTo(a.x + Math.cos(a.h) * wa * side, a.y + Math.sin(a.h) * wa * side);
+      g.lineTo(b.x + Math.cos(b.h) * wb * side, b.y + Math.sin(b.h) * wb * side);
+    }
+    g.stroke();
+  }
+}
+
+/* The hero: a wooden sailing ship seen from above, pointing up before it is turned. */
+function drawShip(x, y, heading, clock, turning, lean) {
+  lean = lean || 0;                  // how hard the wind tips it: plus is to the right
+  g.save(); g.translate(x, y); g.rotate(heading);
+  g.save(); g.translate(5, 7); hull(); g.fillStyle = "rgba(10,60,95,.28)"; g.fill(); g.restore();
+  hull(); g.fillStyle = "#a4522a"; g.fill(); g.strokeStyle = INK; g.lineWidth = 3.5; g.lineJoin = "round"; g.stroke();
+  g.save(); g.scale(.68, .78); hull(); g.fillStyle = "#e5ad68"; g.fill(); g.restore();
+  g.strokeStyle = "rgba(120,70,30,.5)"; g.lineWidth = 1.5; g.beginPath(); for (const a of [-4, 0, 4]) { g.moveTo(a, -18); g.lineTo(a, 26); } g.stroke();
+  // rudder and flag
+  g.save(); g.translate(0, 32); g.rotate(-(turning || 0) * .35); shape([[-2.5, 0], [2.5, 0], [2.5, 9], [-2.5, 9]], "#7a3a1c", INK, 2); g.restore();
+  // two sails, puffed forward, one with a stripe
+  const puff = 1 + Math.sin(clock * 2.6) * .06;
+  // In the wind the masts tip over: the sails slide and tilt to the downwind side
+  g.save(); g.translate(lean * 40, 0); g.rotate(lean * 1.1); g.scale(1 - Math.abs(lean) * .5, 1);
+  sailShape(15, 22, 13 * puff, "#ff6b2c"); sailShape(-7, 26, 16 * puff, "#ffffff");
+  g.restore();
+  const wave = Math.sin(clock * 7) * 3;
+  shape([[0, 26], [-5 + wave, 36], [wave, 33], [5 + wave, 36]], "#ffd23c", INK, 1.8);
+  g.restore();
+
+  function hull() {
+    g.beginPath(); g.moveTo(0, -37); g.bezierCurveTo(13, -23, 15, -4, 14, 10); g.quadraticCurveTo(13, 26, 9, 33);
+    g.lineTo(-9, 33); g.quadraticCurveTo(-13, 26, -14, 10); g.bezierCurveTo(-15, -4, -13, -23, 0, -37); g.closePath();
+  }
+  function sailShape(at, wide, deep, colour) {
+    g.beginPath(); g.moveTo(-wide, at + 5); g.quadraticCurveTo(-wide * .8, at - deep, 0, at - deep); g.quadraticCurveTo(wide * .8, at - deep, wide, at + 5);
+    g.quadraticCurveTo(0, at - deep * .15, -wide, at + 5); g.closePath();
+    g.fillStyle = colour; g.fill(); g.strokeStyle = INK; g.lineWidth = 2.8; g.lineJoin = "round"; g.stroke();
+    g.strokeStyle = "#6b3a1c"; g.lineWidth = 3.4; g.lineCap = "round"; g.beginPath(); g.moveTo(-wide, at + 5); g.lineTo(wide, at + 5); g.stroke();
+  }
+}
+
+/* A container ship seen from above, pointing up before it is turned. */
+const BOX_COLOURS = ["#e0483c", "#2f7fd0", "#f0a92e", "#3a9d5d", "#8a5bd0", "#f4f1e6"];
+function drawCargo(c) {
+  const L = CARGO_LENGTH / 2, W = CARGO_WIDTH / 2;
+  const hull = () => { g.beginPath(); g.moveTo(0, -L); g.quadraticCurveTo(W, -L + 12, W, -L + 38); g.lineTo(W, L - 8); g.quadraticCurveTo(W, L, W - 8, L); g.lineTo(-W + 8, L); g.quadraticCurveTo(-W, L, -W, L - 8); g.lineTo(-W, -L + 38); g.quadraticCurveTo(-W, -L + 12, 0, -L); g.closePath(); };
+  g.save(); g.translate(c.x, c.y); g.rotate(c.heading);
+  // foam behind it
+  g.strokeStyle = "rgba(255,255,255,.7)"; g.lineWidth = 4; g.lineCap = "round"; g.beginPath();
+  for (const side of [-1, 1]) { g.moveTo(side * (W - 6), L + 6); g.quadraticCurveTo(side * (W - 2), L + 22, side * (W + 3), L + 38); }
+  g.stroke();
+  g.save(); g.translate(6, 9); hull(); g.fillStyle = "rgba(10,60,95,.28)"; g.fill(); g.restore();
+  hull(); g.fillStyle = "#4a5a6b"; g.fill(); g.strokeStyle = INK; g.lineWidth = 4; g.lineJoin = "round"; g.stroke();
+  for (let row = 0; row < 4; row++) for (let col = 0; col < 3; col++) {
+    const x = -21 + col * 14.2, y = -L + 34 + row * 19;
+    g.fillStyle = BOX_COLOURS[Math.floor(scatter(row + c.i * 7, col + 3) * 6)]; g.fillRect(x, y, 13, 17.5);
+    g.strokeStyle = INK; g.lineWidth = 1.6; g.strokeRect(x, y, 13, 17.5);
+  }
+  g.fillStyle = "#fff"; g.strokeStyle = INK; g.lineWidth = 3; g.fillRect(-20, L - 34, 40, 20); g.strokeRect(-20, L - 34, 40, 20);  // the bridge
+  g.fillStyle = "#6bb6da"; g.fillRect(-15, L - 31, 30, 6);
+  oval(0, L - 9, 5, 4, "#e0483c");
+  g.restore();
+}
+
+/* Stars and a "bump!" where the ship touched. */
+function drawBump(t) {
+  g.save(); g.translate(ship.hitX, ship.hitY);
+  const k = 1 + .25 * Math.max(0, 1 - t * 4);
+  const pts = []; for (let i = 0; i < 16; i++) { const r = (i % 2 ? 15 : 29) * k, a = i * Math.PI / 8; pts.push([Math.cos(a) * r, Math.sin(a) * r]); }
+  shape(pts, "#ffd23c", INK, 3.5); words("!", 0, 1, 26, "#c7261d");
+  g.restore();
+}
+
+/* Two big ships bobbing on either side of the start card. */
+function drawWelcome(left, top) {
+  for (const side of [-1, 1]) {
+    g.save();
+    g.translate(left + viewW / 2 + side * (viewW / 2 - 145), top + viewH * .55 + Math.sin(clock * 1.7 + side) * 9);
+    g.scale(2.1, 2.1); drawShip(0, 0, side * (.22 + Math.sin(clock * 1.3) * .05), clock + side, 0);
+    g.restore();
+  }
+}
+
+/* The party after winning: confetti and gulls. */
+function drawParty(left, top, t) {
+  const colours = ["#ff6b2c", "#ffd23c", "#ffffff", "#7a3cff", "#17a34a", "#ff4f8b"];
+  const high = tall ? viewH + 160 : 900;     // how far the confetti falls before it starts again
+  for (let i = 0; i < 110; i++) {
+    const fall = (scatter(i, 1) * high + t * (70 + scatter(i, 2) * 90)) % high - 120;
+    if (t * 160 < fall - 60) continue;
+    g.save(); g.translate(left + scatter(i, 3) * viewW + Math.sin(t * 2 + i) * 22, top + fall); g.rotate(t * 3 + i);
+    g.fillStyle = colours[i % 6]; g.fillRect(-7, -4, 14, 8 * Math.abs(Math.cos(t * 4 + i)) + 2); g.restore();
+  }
+  for (let i = 0; i < 6; i++) {
+    const x = left + ((scatter(i, 8) * viewW + t * 55 * (i % 2 ? 1 : -1)) % viewW + viewW) % viewW, y = top + 380 + scatter(i, 9) * 260 + Math.sin(t + i) * 14, f = Math.sin(t * 7 + i) * 9;
+    g.strokeStyle = INK; g.lineCap = "round"; g.lineWidth = 9; wing(); g.strokeStyle = "#fff"; g.lineWidth = 5; wing();
+    function wing() { g.beginPath(); g.moveTo(x - 24, y - 5 - f); g.quadraticCurveTo(x - 10, y - 12, x, y); g.quadraticCurveTo(x + 10, y - 12, x + 24, y - 5 - f); g.stroke(); }
+  }
+}
+
+let clock = 0;                      // for waves and flags only
+function draw(part) {
+  const scene = mode === "board" && peekFrom ? peekFrom : mode;   // behind a quick look at the scores, the picture stays
+  const x = mix(before.x, ship.x, part), y = mix(before.y, ship.y, part), camX = mix(before.camX, ship.camX, part);
+  let left = camX - viewW / 2, top = y - viewH * shipDown;
+  if (scene === "stuck" && ship.sinceEnd < .3) left += Math.sin(ship.sinceEnd * 70) * 9 * (1 - ship.sinceEnd / .3);  // a small shake
+  const right = left + viewW, bottom = top + viewH;
+  g.setTransform(scale, 0, 0, scale, -left * scale, -top * scale);
+
+  drawSea(left, top, right, bottom, clock);
+  drawWaves(left, top, right, bottom, clock);
+  const bend = windAt(ship.s) * (1.5 + Math.sin(clock * 8) * .35);   // palms bend in the wind
+  for (const o of decor) {
+    if (o.y < top - 130 || o.y > bottom + 130 || o.x < left - 130 || o.x > right + 130) continue;
+    g.save(); g.translate(o.x, o.y); if (bend && o.kind === "palm") g.transform(1, 0, -bend, 1, bend * 26, 0); g.scale(o.k * o.flip, o.k); draws[o.kind](); g.restore();
+  }
+  for (const f of forks) {
+    if (Math.abs(f.signY - (top + bottom) / 2) < viewH / 2 + 200) drawSign(f);
+    if (Math.abs(f.dead[f.dead.length - 1].y - 150 - (top + bottom) / 2) < viewH / 2 + 250) drawDeadEnd(f);
+  }
+  if (scene === "start" || scene === "ready" || scene === "board") drawWelcome(left, top); // the real ship would be hidden behind the card
+  else {
+    drawTrail(ship.time);
+    if (ship.best >= CARGO_SEEN - 1500) {              // a tall screen sees them waiting from further away
+      const smoothed = { ...ship, cargoTime: mix(before.cargoTime, ship.cargoTime, part) };
+      for (const c of cargoPlaces(smoothed)) if (c.y > top - 150 && c.y < bottom + 150) drawCargo(c);
+    }
+    drawShip(x, y, mix(before.heading, ship.heading, part), clock, ship.turning, windAt(ship.s) * (1 + Math.sin(clock * 9) * .12));
+    drawSpray(x, y);
+  }
+  if (scene !== "won") drawWind(left, top);
+  if (scene === "stuck") drawBump(ship.sinceEnd);
+  if (scene === "won") drawParty(left, top, ship.sinceEnd);
+}
+
+/* =====================================================================
+   E. SCREENS, WORDS AND KEYS
+   ===================================================================== */
+const el = id => document.getElementById(id);
+const speedButtons = [...document.querySelectorAll("[data-speed]")];
+
+const clockText = t => { const s = Math.floor(t); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+const inTenths = t => Math.floor(t * 10 + 1e-6);
+const finishText = d => { return Math.floor(d / 600) + ":" + String(Math.floor(d / 10) % 60).padStart(2, "0") + "." + d % 10; };
+
+const HIT_WORDS = {
+  "bank": "You touched the bank",
+  "dead end": "You sailed into a dead end",
+  "cargo ship": "You hit a cargo ship"
+};
+
+function showBoard() {
+  const list = el("board-rows"), fromGame = !peekFrom;
+  const marked = fromGame ? justPlayed : peekFrom === "start" ? "" : players[turn];
+  list.textContent = "";
+  // Sorting keeps the list order for players who are level
+  const order = [...players].sort((a, b) => compare(scoreOf(b), scoreOf(a)));
+  order.forEach((name, i) => {
+    const r = scoreOf(name), row = document.createElement("li");
+    const cell = (kind, text) => { const c = document.createElement("span"); c.className = kind; c.textContent = text; row.append(c); };
+    if (name === marked) row.className = "now";
+    cell("rank", r ? (i + 1) + "." : "\u2013");
+    cell("name", name);
+    cell(r ? "result" : "none", !r ? "no result yet" : r.won ? finishText(r.tenths) : r.percent + "%");
+    cell("pace", r ? SPEEDS[r.speed].name : "");
+    list.append(row);
+  });
+  el("board-empty").hidden = players.length > 0;
+  el("board-next").hidden = el("btn-players").hidden = el("btn-next").hidden = !fromGame;
+  el("btn-back").hidden = fromGame;
+  el("board-next").textContent = fromGame ? "Next: " + players[turn] : "";
+  el("btn-clear").hidden = !Object.keys(scores).length;
+}
+
+let shownAt = 0;                    // when the current card appeared
+function showScreens() {
+  // On a sideways phone one message replaces every card except the stop card and the scoreboard
+  const flat = flatPhone(), turnIt = flat && !stopping && mode !== "board", covered = stopping || turnIt;
+  root.classList.toggle("touch", touch);
+  root.classList.toggle("flat-phone", flat);
+  el("turn-phone").hidden = !turnIt;
+  el("start-screen").hidden = mode !== "start" || turnIt;
+  el("ready-screen").hidden = mode !== "ready" || covered;
+  el("stuck-screen").hidden = mode !== "stuck" || covered;
+  el("win-screen").hidden = mode !== "won" || covered;
+  el("pause-screen").hidden = mode !== "paused" || covered;
+  el("btn-pause").hidden = !touch || flat || stopping || (mode !== "playing" && mode !== "paused");
+  el("pause-words").textContent = mode === "paused" ? "Carry on" : "Pause";
+  el("pause-bars").style.display = mode === "paused" ? "none" : "";
+  el("pause-play").style.display = mode === "paused" ? "" : "none";
+  el("board-screen").hidden = mode !== "board";
+  el("btn-scores-any").hidden = mode === "board";
+  el("btn-stop").hidden = !inTurn() || stopping;
+  el("stop-screen").hidden = !inTurn() || !stopping;
+  if (inTurn() && stopping) {
+    const r = stopResult();
+    el("stop-result").textContent = r ? "Best of this turn: " + (r.won ? finishText(r.tenths) : r.percent + "%") + " (" + SPEEDS[r.speed].name + ")" : "Nothing to save yet";
+    el("btn-stop-save").hidden = !r;
+  }
+  el("clear-ask").hidden = !(mode === "board" && clearing);
+  if (mode === "board") showBoard();
+  el("hud").hidden = flat || (mode !== "playing" && mode !== "paused");
+  if (mode === "stuck") {
+    el("stuck-what").textContent = HIT_WORDS[ship.hit];
+    el("stuck-how-far").textContent = percentOf(ship) + "% of the way";
+  }
+  if (mode !== "start" && players.length) {
+    const name = players[turn];
+    el("turn-name").textContent = name + "\u2019s turn";
+    el("hud-name").textContent = name;
+    for (const e of document.querySelectorAll(".next-label")) e.textContent = tryNumber < TRIES ? "Start try " + (tryNumber + 1) + " of " + TRIES : "See the scores";
+    el("hud-try").textContent = el("ready-try").textContent = "Try " + tryNumber + " of " + TRIES;
+    // After the last try there is no next one, so no speed to choose
+    for (const e of document.querySelectorAll(".next-speed")) e.hidden = tryNumber >= TRIES;
+  }
+  el("no-save-note").hidden = canSave;
+  if (mode === "won") el("win-time").textContent = finishText(inTenths(finalTime));
+  showSpeed();
+  arrange();
+  shownAt = frameTime;
+}
+/* Touch screens: tells the styles where the sailing bar and the row of buttons end, so that
+   everything else starts below them, whatever the screen and the letters. */
+function arrange() {
+  if (!touch) return;
+  const end = id => el(id).hidden ? 0 : el(id).getBoundingClientRect().bottom;
+  root.style.setProperty("--hud-end", end("hud") + "px");
+  root.style.setProperty("--row-end", end("corner") + "px");
+}
+function showSpeed() {
+  for (const b of speedButtons) b.setAttribute("aria-pressed", String(b.dataset.speed === speed));
+}
+
+/* The words that change while sailing. Only touched when they really change. */
+function put(id, text) { const e = el(id); if (e.textContent !== text) e.textContent = text; }
+const BANNERS = [[0, "Indian Ocean"], [OCEAN_END, "Red Sea"], [CANAL_START, "Suez Canal"], [ROUTE_LENGTH - 480, "Mediterranean Sea"]];
+function showWords() {
+  const sailing = mode === "playing" || mode === "paused";
+  if (sailing) {
+    const done = ship.best / ROUTE_LENGTH * 100;
+    put("hud-percent", percentOf(ship) + "%");
+    put("hud-time", clockText(ship.time));
+    put("hud-speed", SPEEDS[ship.speed].name);
+    el("bar-fill").style.width = done + "%";
+    el("bar-boat").style.left = done + "%";
+  }
+  // Big place names: fade in, stay a moment, fade out
+  let shown = 0;
+  if (mode === "playing") for (const [from, name] of BANNERS) {
+    const t = (ship.best - from) / SPEEDS[ship.speed].sail;
+    if (t >= 0 && t < 2.8) { put("place-banner", name); shown = Math.min(1, t * 4, (2.8 - t) * 2); }
+  }
+  el("place-banner").style.opacity = shown;
+  const gust = sailing && !flatPhone() ? gustNear(ship.s) : null;
+  if (gust) {
+    el("wind-arrow").dataset.dir = gust[2] > 0 ? "right" : "left";
+    put("wind-words", ship.s < gust[0] ? "WIND COMING" : "WIND! Steer against it");
+  }
+  el("wind-arrow").hidden = !gust;
+  const first = ship.best < 1200, big = ship.best > 11660 && ship.best < 12300;
+  el("hint").hidden = !(mode === "playing" && (first || big));
+  if (first || big) { el("hint-ocean").hidden = !first; el("hint-cargo").hidden = first; }
+}
+
+/* The place names under the progress bar */
+(function placeNames() {
+  for (const s of [OCEAN_END, CANAL_START]) {
+    const t = document.createElement("div"); t.className = "tick"; t.style.left = s / ROUTE_LENGTH * 100 + "%"; el("bar").append(t);
+  }
+  el("bar").append(el("bar-boat"));   // keep the little boat in front of the marks
+  for (const [at, name] of [[4, "Ocean"], [15.5, "Red Sea"], [55, "Suez Canal"], [91, "Mediterranean"]]) {
+    const s = document.createElement("span"); s.textContent = name; s.style.left = at + "%"; el("bar-names").append(s);
+  }
+})();
+
+function startTry() {
+  resize();                          // an on-screen keyboard may have changed the picture's shape
+  mode = "playing";
+  favourite[players[turn].toLowerCase()] = speed;
+  newTry();
+  play("sail");
+  if (document.activeElement) document.activeElement.blur();
+  showScreens();
+}
+
+/* The four name boxes */
+const nameBoxes = [1, 2, 3, 4].map(n => el("name-" + n));
+nameBoxes.forEach((box, i) => {
+  box.value = players[i] || "";
+  box.addEventListener("input", () => { el("names-error").hidden = true; });
+  box.addEventListener("keydown", e => { if (e.key === "Enter" && !e.repeat) { e.preventDefault(); mainButton(true); } });
+});
+function leaveStart() {
+  const wrong = takeNames(nameBoxes.map(b => b.value));
+  el("names-error").textContent = wrong;
+  el("names-error").hidden = !wrong;
+  if (wrong) { (nameBoxes.find(b => !b.value.trim()) || nameBoxes[0]).focus(); return; }
+  document.activeElement.blur();
+  callPlayer();
+}
+
+function backToStart() {
+  mode = "start";
+  newTry();
+  showScreens();
+}
+
+/* Clear scores: asks first, keeps the names and whose turn it is. */
+function askClear(open) {
+  clearing = open;
+  showScreens();
+  if (open) el("btn-clear-no").focus(); // the safe answer is the one Enter presses
+  else if (document.activeElement) document.activeElement.blur();
+}
+/* The mute button */
+function showMute() { el("btn-mute").setAttribute("aria-pressed", String(muted)); el("mute-words").textContent = muted ? "Sound off" : "Sound on"; }
+el("btn-mute").addEventListener("click", e => { setMute(!muted); showMute(); play("click"); el("no-save-note").hidden = canSave; if (e.detail > 0) el("btn-mute").blur(); });
+showMute();
+// A real key press or click wakes the sound up; small clicks for the small buttons
+// (iPhones only accept the end of a tap, so that is listened for as well)
+for (const kind of ["pointerdown", "pointerup", "touchend", "keydown"]) addEventListener(kind, e => { if (e.isTrusted) wakeAudio(); }, true);
+addEventListener("click", e => { const b = e.target.closest && e.target.closest("button"); if (b && b.id !== "btn-mute" && mode !== "playing") play("click"); });
+
+for (const id of ["btn-scores", "btn-scores-any"]) el(id).addEventListener("click", peekAtScores);
+// Pressing the corner buttons never takes the keyboard away from the game
+el("corner").addEventListener("mousedown", e => e.preventDefault());
+el("btn-players").addEventListener("click", backToStart);
+el("btn-clear").addEventListener("click", () => askClear(true));
+el("btn-clear-no").addEventListener("click", () => askClear(false));
+el("btn-clear-yes").addEventListener("click", () => { clearScores(); askClear(false); });
+
+/* The stop buttons */
+for (const id of ["btn-stop", "btn-pause-stop"]) el(id).addEventListener("click", openStop);
+el("btn-stop-keep").addEventListener("click", keepPlaying);
+el("btn-stop-save").addEventListener("click", saveAndFinish);
+el("btn-stop-quit").addEventListener("click", quitTurn);
+// The mouse never leaves the keyboard on one of these buttons, so Space keeps its usual meaning
+for (const id of ["btn-pause-stop", "stop-screen"]) el(id).addEventListener("mousedown", e => e.preventDefault());
+// The second half of a double click must not press whatever button has just appeared there
+addEventListener("click", e => { if (e.detail > 1 && frameTime - stopChangedAt < 600) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+
+/* The big yellow button: every card has one, and Space or Enter does the same.
+   A key pressed in the first moment is ignored, so hammering a key skips nothing. */
+function mainButton(byKey) {
+  const fresh = frameTime - shownAt < INPUT_GUARD_MS;
+  if (flatPhone() && mode !== "board") return;       // turn the phone first
+  if (mode === "start") leaveStart();
+  else if (mode === "ready") { if (!(fresh && (byKey || touch))) startTry(); }   // a double tap on Start must not skip this card
+  else if (mode === "stuck" || mode === "won") { if (!fresh) afterTry(); }
+  else if (mode === "board" && !clearing && !(fresh && byKey)) { if (peekFrom) endPeek(); else callPlayer(); }
+}
+function pause() { if (mode === "playing") { mode = "paused"; letGo(); showScreens(); } }
+function carryOn() { if (mode === "paused" && !flatPhone()) { mode = "playing"; letGo(); showScreens(); } }
+
+for (const id of ["btn-start", "btn-go", "btn-again", "btn-win-again", "btn-next", "btn-back"]) el(id).addEventListener("click", () => mainButton(false));
+for (const b of speedButtons) b.addEventListener("click", e => {
+  speed = b.dataset.speed;
+  showSpeed();
+  if (e.detail > 0) b.blur();       // after a mouse click, let the space bar mean "go" again
+});
+
+const isTyping = e => e.target instanceof HTMLInputElement;
+const onOtherButton = () => { const a = document.activeElement; return a instanceof HTMLButtonElement && !a.classList.contains("go"); };
+
+addEventListener("keydown", e => {
+  if (e.key === "Escape" && clearing) { askClear(false); return; }
+  if (e.key === "Escape" && inTurn() && !e.repeat) {   // opens the stop card, or closes it again
+    if (!stopping) openStop();
+    else if (frameTime - shownAt >= INPUT_GUARD_MS) keepPlaying();
+    return;
+  }
+  if (isTyping(e) || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    e.preventDefault();
+    if (mode === "playing" && !e.repeat) { held = held.filter(k => k !== e.key); held.push(e.key); }
+    return;
+  }
+  if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(e.key)) { e.preventDefault(); return; }
+  if (e.key !== " " && e.key !== "Enter") return;
+  if (onOtherButton()) return;      // someone using the Tab key to pick a speed
+  e.preventDefault();
+  if (e.repeat) return;
+  if (stopping && inTurn()) { if (frameTime - shownAt >= INPUT_GUARD_MS) keepPlaying(); }
+  else if (mode === "playing") { if (e.key === " ") pause(); }
+  else if (mode === "paused") { if (e.key === " ") carryOn(); }
+  else mainButton(true);
+});
+addEventListener("keyup", e => {
+  held = held.filter(k => k !== e.key);
+  if (e.key === " " && !isTyping(e) && !onOtherButton()) e.preventDefault();
+});
+// Leaving the window pauses the game. It stays paused until the space bar is pressed.
+addEventListener("blur", () => { letGo(); pause(); });
+let hiddenAt = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { hiddenAt = Date.now(); letGo(); pause(); return; }
+  // On the web, coming back after half an hour or more fetches the newest version, but only from
+  // the start screen, with internet, and with nothing typed that would be lost.
+  const nothingTyped = nameBoxes.every((b, i) => tidyName(b.value) === (players[i] || ""));
+  if (onWeb && hiddenAt && Date.now() - hiddenAt > 30 * 60 * 1000 && mode === "start" && navigator.onLine && nothingTyped) location.reload();
+});
+
+/* ---- Touch screens ----
+   Hold the left or right half of the screen to turn that way. Buttons come first: a finger that
+   lands on a button, or on anything while the ship is not sailing, never steers. */
+const halfOf = t => t.clientX < innerWidth / 2 ? -1 : 1;
+const never = { passive: false };    // "passive" listeners are not allowed to stop the browser's own gestures
+addEventListener("touchstart", e => {
+  if (!touch || mode !== "playing") return;
+  if (e.touches) { const down = [...e.touches].map(t => t.identifier); for (const id of fingers.keys()) if (!down.includes(id)) fingers.delete(id); }   // a lifted finger the browser forgot to mention
+  if (e.target.closest && e.target.closest("button, input, .card")) return;
+  e.preventDefault();                // so that lifting this finger later never counts as a tap
+  for (const t of e.changedTouches) fingers.set(t.identifier, halfOf(t));
+}, never);
+addEventListener("touchmove", e => {
+  if (!touch) return;
+  if (e.cancelable) e.preventDefault();
+  for (const t of e.changedTouches) if (fingers.has(t.identifier)) fingers.set(t.identifier, halfOf(t));
+}, never);
+for (const kind of ["touchend", "touchcancel"]) addEventListener(kind, e => { for (const t of e.changedTouches || []) fingers.delete(t.identifier); });
+// iPhones may ignore a tap while another finger is down. So a corner button tapped by one thumb while
+// the other is still steering is pressed here, and the browser's own click is called off.
+addEventListener("touchend", e => {
+  const b = touch && e.touches && e.touches.length && e.target.closest && e.target.closest("#corner button");
+  if (!b) return;
+  e.preventDefault();
+  const t = e.changedTouches[0], over = document.elementFromPoint(t.clientX, t.clientY);
+  if (b.contains(over)) b.click();   // sliding off the button before lifting changes your mind, as usual
+}, never);
+for (const kind of ["contextmenu", "gesturestart", "dblclick"]) addEventListener(kind, e => { if (touch && !(kind === "contextmenu" && isTyping(e))) e.preventDefault(); }, never);
+// After typing a name, the iPhone keyboard can leave the page pushed up
+addEventListener("focusout", () => { if (touch) scrollTo(0, 0); });
+
+el("btn-pause").addEventListener("click", () => { if (mode === "paused") carryOn(); else pause(); });
+el("pause-screen").addEventListener("click", e => { if (touch && !e.target.closest("button") && frameTime - shownAt >= INPUT_GUARD_MS) carryOn(); });
+// Turning the phone or tablet always pauses. On a phone, sideways also shows "turn your phone".
+wide.addEventListener("change", () => { if (touch) { letGo(); pause(); showScreens(); } });
+fingerFirst.addEventListener("change", () => { touch = fingerFirst.matches; letGo(); showScreens(); });
+el("preview-mark").hidden = !inPreview;
+
+/* =====================================================================
+   F. THE FRAME LOOP
+   The browser calls this for every picture. Real time is turned into whole
+   tiny steps, so the game is the same on a fast and a slow laptop.
+   ===================================================================== */
+let frameTime = 0, lastFrame = null, spare = 0;
+function frame(now) {
+  frameTime = now;
+  const passed = lastFrame === null ? 0 : clamp((now - lastFrame) / 1000, 0, .1);
+  lastFrame = now;
+  if (mode !== "paused" && !stopping) {
+    clock += passed;
+    windShift += Math.sign(windAt(ship.s)) * passed * 1000;
+    spare += passed;
+    while (spare >= STEP) {
+      spare -= STEP;
+      if (mode === "playing") sail();
+      else if (mode === "won") sailOn();
+      else if (mode === "stuck") { before = { ...ship }; ship.sinceEnd += STEP; }
+    }
+  }
+  draw(mode === "playing" || mode === "won" ? spare / STEP : 1);
+  showWords();
+  requestAnimationFrame(frame);
+}
+
+newTry();
+resize();
+showScreens();
+requestAnimationFrame(frame);
+
+/* =====================================================================
+   G. A READ-ONLY WINDOW FOR THE AUTOMATIC TESTS
+   It only hands out copies, so it cannot change the game.
+   Remember: y grows downwards, so north is minus.
+   ===================================================================== */
+window.fitin = Object.freeze({
+  state: () => ({
+    mode, x: ship.x, y: ship.y, heading: ship.heading, speed: mode === "start" || mode === "ready" || mode === "board" ? speed : ship.speed, velocity: SPEEDS[ship.speed].sail,
+    s: ship.s, percent: percentOf(ship), time: mode === "stuck" || mode === "won" ? finalTime : ship.time, hit: ship.hit,
+    turnRate: SPEEDS[ship.speed].turn, windTurn: windTurnAt(ship.s, SPEEDS[ship.speed].sail),
+    wind: windAt(ship.s) * SPEEDS[ship.speed].sail, cargo: cargoAt(ship), viewW, viewH, camX: ship.camX - viewW / 2, camY: ship.y - viewH * shipDown
+  }),
+  routeLength: ROUTE_LENGTH,
+  pathAt,
+  forks: Object.freeze(forks.map(f => Object.freeze({
+    // the sign as it is painted on this screen
+    get signBox() { const { x, k } = signNow(f); return { x0: x - 184 * k, y0: f.signY - 130 * k, x1: x + 184 * k, y1: f.signY + 44 * k }; },
+    signS: f.signS, chooseS: f.s, get signX() { return signNow(f).x; }, signY: f.signY, dead: Object.freeze(f.dead.map(p => Object.freeze({ x: p.x, y: p.y })))
+  }))),
+  zones: Object.freeze({ canalStart: CANAL_START, windStart: WIND_START, windEnd: WIND_END, cargoStart: CARGO_START, medLine: ROUTE_LENGTH })
+});
+
+})();
+</script>
+</body>
+</html>
